@@ -1,5 +1,6 @@
 import * as vscode from 'vscode'
 import { inlineLog, prettyLog } from './format'
+import { graphValue } from './graph'
 import type { Level } from './protocol'
 import type { Log, Store } from './store'
 
@@ -69,12 +70,14 @@ export class InlineValues implements vscode.Disposable {
 
   private hover(logs: Log[]): vscode.MarkdownString {
     const md = new vscode.MarkdownString('', true)
-    // Only this command may run from the hover, and it only takes a log's number: the values are not trusted.
-    md.isTrusted = { enabledCommands: ['kunai.copyValue'] }
+    // Only these commands may run from the hover, and they only take a log's number: the values are not trusted.
+    md.isTrusted = { enabledCommands: ['kunai.copyValue', 'kunai.showGraph'] }
     const shown = logs.slice(-5).reverse()
     for (const log of shown) {
       const body = prettyLog(log)
-      md.appendMarkdown(`${new Date(log.time).toLocaleTimeString()} · [Copy](command:kunai.copyValue?${encodeURIComponent(JSON.stringify([log.id]))} "Copy value")\n`)
+      const id = encodeURIComponent(JSON.stringify([log.id]))
+      const graph = graphValue(log.args) ? ` · [Graph](command:kunai.showGraph?${id} "Draw as a graph")` : ''
+      md.appendMarkdown(`${new Date(log.time).toLocaleTimeString()} · [Copy](command:kunai.copyValue?${id} "Copy value")${graph}\n`)
       md.appendCodeblock(body.length > 4000 ? body.slice(0, 4000) + '\n…' : body, log.level === 'error' ? 'text' : 'javascript')
     }
     if (logs.length > shown.length) md.appendText(`${logs.length - shown.length} older values in the Kunai panel`)

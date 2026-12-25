@@ -2,6 +2,7 @@ import crypto from 'node:crypto'
 import path from 'node:path'
 import * as vscode from 'vscode'
 import { pretty, prettyLog } from './format'
+import { GraphPanel, graphValue } from './graph'
 import { InlineValues } from './inline'
 import { Resolver } from './resolver'
 import { installRuntime, Server } from './server'
@@ -18,10 +19,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const store = new Store(resolver)
   const inline = new InlineValues(store)
   const tree = new LogTree(store)
+  const graph = new GraphPanel(store, vscode.Uri.joinPath(context.extensionUri, 'dist'))
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90)
   status.name = 'Kunai'
   status.command = 'kunai.showMenu'
-  context.subscriptions.push(inline, tree, status)
+  context.subscriptions.push(inline, tree, graph, status)
 
   // Forward slashes: a backslash is an escape in NODE_OPTIONS.
   const hook = installRuntime(path.join(context.extensionPath, 'dist')).hook.replace(/\\/g, '/')
@@ -120,6 +122,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (text === undefined) return
     await vscode.env.clipboard.writeText(text)
     vscode.window.setStatusBarMessage('Kunai: value copied', 2000)
+  })
+  command('showGraph', (target?: number | Node) => {
+    if (target && typeof target === 'object' && 'value' in target) return graph.showValue(target.name, target.value)
+    let log = typeof target === 'number' ? find(target) : target && 'log' in target ? target.log : undefined
+    if (target === undefined) {
+      // From the palette: the last value of the current line.
+      const editor = vscode.window.activeTextEditor
+      const here = store.logs.filter((l) => l.at && l.at.file === editor?.document.uri.fsPath && l.at.line === editor.selection.active.line)
+      log = here.filter((l) => graphValue(l.args)).pop() ?? here.pop()
+      if (!log) return void vscode.window.showInformationMessage('Kunai: put the cursor on a line with a logged value.')
+    }
+    if (log) graph.showLog(log)
   })
   command('openLocation', async (id: number) => {
     const at = find(id)?.at

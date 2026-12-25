@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.0
+
+- Values as interactive graphs: zoom, collapse, search, step through older values, and follow new ones as they arrive.
+
 ## 0.1.1
 
 - `console.trace` shows its callers.

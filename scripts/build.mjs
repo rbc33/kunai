@@ -25,6 +25,7 @@ const builds = [
   { ...common, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js', platform: 'node', format: 'cjs', target: 'node18', external: ['vscode'], mainFields: ['module', 'main'], minify: !watch },
   { ...common, entryPoints: ['src/runtime/hook.ts'], outfile: 'dist/hook.cjs', platform: 'node', format: 'cjs', target: 'node14' },
   { ...common, entryPoints: ['src/runtime/client.ts'], outfile: 'dist/client.js', platform: 'browser', format: 'iife', target: 'es2018', sourcemap: 'external', write: false, plugins: [ignoreList] },
+  { ...common, entryPoints: ['src/runtime/graph-view.ts'], outfile: 'dist/graph.js', platform: 'browser', format: 'iife', target: 'es2020', minify: !watch },
   // Editor-independent modules, for the tests.
   { ...common, entryPoints: ['src/core.ts'], outfile: 'dist/test/core.mjs', platform: 'node', format: 'esm', target: 'node18', mainFields: ['module', 'main'] },
 ]

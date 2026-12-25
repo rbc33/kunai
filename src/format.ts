@@ -1,4 +1,3 @@
-import path from 'node:path'
 import type { Value } from './protocol'
 import type { Step } from './resolver'
 
@@ -127,7 +126,7 @@ interface Loggable {
   trail?: Step[]
 }
 
-export const place = ({ at }: Step): string => `${path.basename(at.file)}:${at.line + 1}`
+export const place = ({ at }: Step): string => `${at.file.split(/[\\/]/).pop()}:${at.line + 1}`
 
 /** A log on one line. A trace goes on with its callers. */
 export function inlineLog(log: Loggable, max: number): string {

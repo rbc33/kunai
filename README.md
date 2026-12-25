@@ -21,7 +21,10 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 - Uncaught errors and rejected promises, on the line that threw
 - `fetch` and `XMLHttpRequest`: status, time, and the bodies sent and received
 - The full value, and the previous ones, when you hover over it
+- Objects as an interactive graph (*Graph* in the hover or the panel): zoom, collapse, search, and see what changed from one value to the next
 - A panel with every log as a tree, with filter, pause and copy
+
+![An object as a graph, with the changed values marked](media/graph.png)
 
 ## Tested with
 

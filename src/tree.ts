@@ -1,6 +1,7 @@
 import path from 'node:path'
 import * as vscode from 'vscode'
 import { children, inline, inlineLog, place, prettyLog } from './format'
+import { graphValue } from './graph'
 import type { Value } from './protocol'
 import type { Step } from './resolver'
 import type { Log, Store } from './store'
@@ -80,14 +81,14 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
     if ('value' in node) {
       const item = new vscode.TreeItem(`${node.name}: ${inline(node.value, 200, true)}`, children(node.value).length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
       item.id = `${node.parent}/${node.name}`
-      item.contextValue = 'value'
+      item.contextValue = children(node.value).length ? 'value-graph' : 'value'
       return item
     }
     const { log, times } = node
     const expandable = !!log.trail?.length || (this.getChildren(node).some((c) => 'value' in c) && (log.args.length > 1 ? log.args.some((a) => children(a).length) : true))
     const item = new vscode.TreeItem(inlineLog(log, 300) || "''", expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
     item.id = String(log.id)
-    item.contextValue = 'log'
+    item.contextValue = graphValue(log.args) ? 'log-graph' : 'log'
     item.iconPath = new vscode.ThemeIcon(ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
     const where = log.at ? `${path.basename(log.at.file)}:${log.at.line + 1}` : log.session.name
     item.description = [times > 1 ? `×${times}` : '', where, new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')

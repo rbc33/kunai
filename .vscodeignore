@@ -2,6 +2,7 @@
 !dist/extension.js
 !dist/hook.cjs
 !dist/client.js
+!dist/graph.js
 
 !README.md
 !LICENSE
