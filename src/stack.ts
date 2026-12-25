@@ -1,0 +1,29 @@
+export interface Frame {
+  /** File path or URL. */
+  url: string
+  line: number
+  /** 1-based. */
+  column: number
+}
+
+const V8 = /^\s*at (?:async )?(?:(.*?) \()?(.+?):(\d+):(\d+)\)?$/
+const GECKO = /^(?:[^@]*@)?(.+?):(\d+):(\d+)$/
+
+const SKIP = /^(node:|internal\/|native|<anonymous>|\[|about:|rsc:|bun:)|\/__kunai\/|[\\/]\.kunai[\\/]|\/@vite\/|\/@react-refresh|\/@id\/|[\\/]node_modules[\\/]|\/_next\/.*node_modules/
+
+/** The frames of a stack that can be user code, innermost first. */
+export function parseStack(stack: string): Frame[] {
+  const frames: Frame[] = []
+  for (const line of stack.split('\n')) {
+    if (line.includes('eval at ') || line.includes('> eval')) continue
+    const v8 = V8.exec(line)
+    const gecko = v8 ? null : GECKO.exec(line.trim())
+    const match = v8 ? v8.slice(2) : gecko?.slice(1)
+    if (!match) continue
+    // Not a stack line but a message that ends like one.
+    if (!v8 && !/^(\/|[a-z][\w-]*:)/i.test(match[0])) continue
+    if (SKIP.test(match[0])) continue
+    frames.push({ url: match[0], line: Number(match[1]), column: Number(match[2]) })
+  }
+  return frames
+}

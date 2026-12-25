@@ -1,0 +1,91 @@
+import path from 'node:path'
+import * as vscode from 'vscode'
+import { children, inline, inlineArgs, prettyArgs } from './format'
+import type { Value } from './protocol'
+import type { Log, Store } from './store'
+
+export type Node = { log: Log; times: number } | { name: string; value: Value; parent: string }
+
+const ICONS = { log: 'circle-small-filled', warn: 'warning', error: 'error', network: 'globe' }
+
+/** The panel: every log, newest first, with its values as a tree. */
+export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable {
+  private readonly emitter = new vscode.EventEmitter<void>()
+  readonly onDidChangeTreeData = this.emitter.event
+  readonly view: vscode.TreeView<Node>
+  private filterText = ''
+  private timer: ReturnType<typeof setTimeout> | undefined
+
+  constructor(private readonly store: Store) {
+    this.view = vscode.window.createTreeView('kunai.logs', { treeDataProvider: this })
+    store.onChange(() => {
+      this.timer ??= setTimeout(() => {
+        this.timer = undefined
+        this.refresh()
+      }, 120)
+    })
+  }
+
+  get filter(): string {
+    return this.filterText
+  }
+
+  set filter(text: string) {
+    this.filterText = text.trim().toLowerCase()
+    this.refresh()
+  }
+
+  refresh(): void {
+    const { paused } = this.store
+    this.view.message = [paused ? 'Capture is paused.' : '', this.filterText ? `Filter: ${this.filterText}` : ''].filter(Boolean).join('  ') || undefined
+    this.emitter.fire()
+  }
+
+  getChildren(node?: Node): Node[] {
+    if (!node) return this.roots()
+    const parent = 'log' in node ? String(node.log.id) : `${node.parent}/${node.name}`
+    if ('value' in node) return children(node.value).map(([name, value]) => ({ name, value, parent }))
+    const { args } = node.log
+    if (args.length === 1) return children(args[0]).map(([name, value]) => ({ name, value, parent }))
+    return args.map((value, i) => ({ name: String(i), value, parent }))
+  }
+
+  private roots(): Node[] {
+    const nodes: { log: Log; times: number; key: string }[] = []
+    for (const log of this.store.logs) {
+      const text = inlineArgs(log.args, 300)
+      if (this.filterText && !`${log.level} ${text} ${log.at?.file ?? ''}`.toLowerCase().includes(this.filterText)) continue
+      const key = `${log.level}|${log.at?.file}:${log.at?.line}|${text}`
+      const last = nodes[nodes.length - 1]
+      if (last?.key === key) nodes[nodes.length - 1] = { log, times: last.times + 1, key }
+      else nodes.push({ log, times: 1, key })
+    }
+    return nodes.reverse()
+  }
+
+  getTreeItem(node: Node): vscode.TreeItem {
+    if ('value' in node) {
+      const item = new vscode.TreeItem(`${node.name}: ${inline(node.value, 200, true)}`, children(node.value).length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
+      item.id = `${node.parent}/${node.name}`
+      item.contextValue = 'value'
+      return item
+    }
+    const { log, times } = node
+    const expandable = this.getChildren(node).some((c) => 'value' in c) && (log.args.length > 1 ? log.args.some((a) => children(a).length) : true)
+    const item = new vscode.TreeItem(inlineArgs(log.args, 300) || "''", expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
+    item.id = String(log.id)
+    item.contextValue = 'log'
+    item.iconPath = new vscode.ThemeIcon(ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
+    const where = log.at ? `${path.basename(log.at.file)}:${log.at.line + 1}` : log.session.name
+    item.description = [times > 1 ? `×${times}` : '', where, new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')
+    item.tooltip = prettyArgs(log.args).slice(0, 3000)
+    if (log.at) item.command = { command: 'kunai.openLocation', title: 'Go to Source', arguments: [log.id] }
+    return item
+  }
+
+  dispose(): void {
+    clearTimeout(this.timer)
+    this.view.dispose()
+    this.emitter.dispose()
+  }
+}

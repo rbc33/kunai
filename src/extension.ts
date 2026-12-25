@@ -1,0 +1,155 @@
+import crypto from 'node:crypto'
+import path from 'node:path'
+import * as vscode from 'vscode'
+import { pretty, prettyArgs } from './format'
+import { InlineValues } from './inline'
+import { Resolver } from './resolver'
+import { installRuntime, Server } from './server'
+import { Store } from './store'
+import { LogTree, type Node } from './tree'
+
+const config = <T>(name: string): T => vscode.workspace.getConfiguration('kunai').get<T>(name) as T
+const workspaceFolders = () => (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath)
+
+const quoteOption = (file: string) => (/\s/.test(file) ? `"${file}"` : file)
+
+export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  const resolver = new Resolver(workspaceFolders())
+  const store = new Store(resolver)
+  const inline = new InlineValues(store)
+  const tree = new LogTree(store)
+  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90)
+  status.name = 'Kunai'
+  status.command = 'kunai.showMenu'
+  context.subscriptions.push(inline, tree, status)
+
+  // Forward slashes: a backslash is an escape in NODE_OPTIONS.
+  const hook = installRuntime(path.join(context.extensionPath, 'dist')).hook.replace(/\\/g, '/')
+
+  let token = context.workspaceState.get<string>('token')
+  if (!token) {
+    token = crypto.randomBytes(18).toString('base64url')
+    await context.workspaceState.update('token', token)
+  }
+
+  let server: Server | undefined
+  let failure = ''
+  async function restart(): Promise<void> {
+    server?.dispose()
+    server = undefined
+    failure = ''
+    const folders = workspaceFolders()
+    resolver.setRoots(folders)
+    if (folders.length) {
+      const next = new Server(folders, token!, config('captureNetwork'), (batch, via) => void store.add(batch, via))
+      try {
+        await next.start()
+        server = next
+      } catch (e) {
+        failure = String(e)
+      }
+    }
+    showStatus()
+  }
+  context.subscriptions.push({ dispose: () => server?.dispose() })
+
+  function showStatus(): void {
+    const errors = store.logs.reduce((n, log) => n + (log.level === 'error' ? 1 : 0), 0)
+    status.text = failure || !server ? '$(circle-slash) Kunai' : store.paused ? '$(debug-pause) Kunai' : `$(terminal) Kunai ${store.logs.length}${errors ? `  $(error) ${errors}` : ''}`
+    status.tooltip = failure ? `Kunai could not start: ${failure}` : !server ? 'Kunai needs an open folder' : 'Kunai: inline logs'
+    status.show()
+  }
+  context.subscriptions.push({ dispose: store.onChange(showStatus) })
+
+  function applyConfig(): void {
+    inline.enabled = config('inline.enabled')
+    inline.maxLength = config('inline.maxLength')
+    store.preserve = config('preserveLogs')
+    store.max = config('maxLogs')
+    const env = context.environmentVariableCollection
+    env.clear()
+    if (config('injectTerminals')) {
+      env.description = 'Shows console.log values next to your code'
+      env.append('NODE_OPTIONS', ` --require ${quoteOption(hook)}`)
+      env.append('BUN_OPTIONS', ` --preload=${quoteOption(hook)}`)
+    }
+    inline.schedule()
+  }
+
+  const copy = async (text: string, message: string) => {
+    await vscode.env.clipboard.writeText(text)
+    void vscode.window.showInformationMessage(message)
+  }
+  const command = (name: string, run: (...args: any[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(`kunai.${name}`, run))
+  const find = (id: unknown) => store.logs.find((log) => log.id === id)
+
+  command('clear', () => store.clear())
+  command('toggleInline', async () => {
+    await vscode.workspace.getConfiguration('kunai').update('inline.enabled', !inline.enabled, vscode.ConfigurationTarget.Global)
+  })
+  command('togglePause', () => {
+    store.paused = !store.paused
+    tree.refresh()
+    showStatus()
+  })
+  command('filter', async () => {
+    const text = await vscode.window.showInputBox({ title: 'Filter logs', value: tree.filter, placeHolder: 'Text, file name or level (error, warn, network). Empty shows everything.' })
+    if (text !== undefined) tree.filter = text
+  })
+  command('copyValue', async (target: number | Node) => {
+    const log = typeof target === 'number' ? find(target) : target && 'log' in target ? target.log : undefined
+    const text = log ? prettyArgs(log.args) : target && typeof target === 'object' && 'value' in target ? pretty(target.value) : undefined
+    if (text === undefined) return
+    await vscode.env.clipboard.writeText(text)
+    vscode.window.setStatusBarMessage('Kunai: value copied', 2000)
+  })
+  command('openLocation', async (id: number) => {
+    const at = find(id)?.at
+    if (!at) return
+    const position = new vscode.Position(at.line, 0)
+    await vscode.window.showTextDocument(vscode.Uri.file(at.file), { selection: new vscode.Range(position, position), preserveFocus: true, preview: true })
+  })
+  command('copyShellSetup', () => {
+    const line = process.platform === 'win32' ? `$env:NODE_OPTIONS="$env:NODE_OPTIONS --require ${hook}"` : `export NODE_OPTIONS="$NODE_OPTIONS --require ${quoteOption(hook).replace(/"/g, '\\"')}"`
+    return copy(line, 'Copied. Paste it in your terminal, or in ~/.zshrc to have it everywhere. It only acts in folders you have opened with Kunai.')
+  })
+  command('copyScriptTag', () => {
+    if (!server) return vscode.window.showWarningMessage('Kunai needs an open folder.')
+    return copy(`<script src="http://127.0.0.1:${server.port}/client.js?t=${server.token}${config('captureNetwork') ? '' : '&net=0'}"></script>`, 'Copied. Put it first in <head>, on your machine only: do not commit it.')
+  })
+  command('showMenu', async () => {
+    const items: (vscode.QuickPickItem & { run?: string })[] = [
+      { label: '$(list-unordered) Show logs', run: 'kunai.logs.focus' },
+      { label: '$(clear-all) Clear logs', run: 'kunai.clear' },
+      { label: '$(filter) Filter logs', run: 'kunai.filter' },
+      { label: store.paused ? '$(debug-start) Resume capture' : '$(debug-pause) Pause capture', run: 'kunai.togglePause' },
+      { label: inline.enabled ? '$(eye-closed) Hide inline values' : '$(eye) Show inline values', run: 'kunai.toggleInline' },
+      { label: '$(terminal) Copy setup line for external terminals', run: 'kunai.copyShellSetup' },
+      { label: '$(code) Copy <script> tag', run: 'kunai.copyScriptTag' },
+    ]
+    const picked = await vscode.window.showQuickPick(items, { title: failure ? `Kunai could not start: ${failure}` : 'Kunai' })
+    if (picked?.run) await vscode.commands.executeCommand(picked.run)
+  })
+
+  context.subscriptions.push(
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void restart()),
+    vscode.workspace.onDidChangeConfiguration((e) => {
+      if (!e.affectsConfiguration('kunai')) return
+      applyConfig()
+      server?.configure(config('captureNetwork'))
+    }),
+    vscode.workspace.onDidChangeTextDocument((e) => {
+      if (e.document.uri.scheme !== 'file') return
+      // From the bottom up, so that earlier positions stay valid.
+      for (const change of [...e.contentChanges].sort((a, b) => b.rangeOffset - a.rangeOffset)) {
+        store.edit(e.document.uri.fsPath, change.range.start.line, change.range.start.character === 0, change.range.end.line - change.range.start.line, change.text.split('\n').length - 1)
+      }
+      inline.schedule()
+    }),
+  )
+
+  applyConfig()
+  await restart()
+}
+
+export function deactivate(): void {}

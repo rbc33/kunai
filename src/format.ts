@@ -1,0 +1,120 @@
+import type { Value } from './protocol'
+
+const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$]*$/u
+const key = (k: string) => (IDENTIFIER.test(k) ? k : JSON.stringify(k))
+
+function quote(s: string): string {
+  const q = !s.includes("'") ? "'" : !s.includes('"') ? '"' : '`'
+  return q + s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t') + q
+}
+
+const named = (c: string, usual: string) => (c === usual ? '' : `${c} `)
+
+/** One line, cut once it is longer than `max`. */
+export function inline(value: Value, max = 200, nested = false): string {
+  const list = <T>(items: T[], more: number | undefined, one: (item: T, room: number) => string): string => {
+    const parts: string[] = []
+    let length = 0
+    for (const item of items) {
+      if (length > max) return parts.join(', ') + ', …'
+      const part = one(item, max - length)
+      parts.push(part)
+      length += part.length + 2
+    }
+    if (more) parts.push(`… ${more} more`)
+    return parts.join(', ')
+  }
+  switch (value.t) {
+    case 'string':
+      return nested ? quote(value.v.length > max ? value.v.slice(0, max) + '…' : value.v) : value.v
+    case 'prim':
+    case 'fn':
+    case 'text':
+      return value.v
+    case 'error':
+      return `${value.name}: ${value.m}`
+    case 'array':
+      return `${value.c === 'Array' ? '' : `${value.c}(${value.n}) `}[${list(value.p, value.x, (v, room) => inline(v, room, true))}]`
+    case 'set':
+      return `Set(${value.n}) {${list(value.p, value.x, (v, room) => inline(v, room, true))}}`
+    case 'map':
+      return `Map(${value.n}) {${list(value.p, value.x, ([k, v], room) => `${inline(k, room, true)} => ${inline(v, room, true)}`)}}`
+    case 'object':
+      return `${named(value.c, 'Object')}{${list(value.p, value.x, ([k, v], room) => `${key(k)}: ${inline(v, room, true)}`)}}`
+  }
+}
+
+/** Several lines, for hovers and the clipboard. */
+export function pretty(value: Value, indent = '', nested = false): string {
+  const short = inline(value, 100, nested)
+  const flat = value.t === 'object' || value.t === 'array' || value.t === 'map' || value.t === 'set'
+  if (value.t === 'error') {
+    const stack = value.stack.includes(value.m) ? value.stack : `${value.name}: ${value.m}\n${value.stack}`.trimEnd()
+    const extra = value.p.map(([k, v]) => `\n${indent}  ${key(k)}: ${pretty(v, indent + '  ', true)}`).join('')
+    return stack.replace(/\n/g, `\n${indent}`) + extra
+  }
+  if (value.t === 'string') return nested ? quote(value.v) + (value.x ? `… ${value.x} more characters` : '') : value.v + (value.x ? `… ${value.x} more characters` : '')
+  if (!flat || (short.length + indent.length <= 80 && !short.includes('…'))) return short
+  const deeper = indent + '  '
+  const rows: string[] =
+    value.t === 'object'
+      ? value.p.map(([k, v]) => `${key(k)}: ${pretty(v, deeper, true)}`)
+      : value.t === 'map'
+        ? value.p.map(([k, v]) => `${inline(k, 100, true)} => ${pretty(v, deeper, true)}`)
+        : value.p.map((v) => pretty(v, deeper, true))
+  if (value.x) rows.push(`… ${value.x} more`)
+  const [open, close] =
+    value.t === 'object' ? [`${named(value.c, 'Object')}{`, '}'] : value.t === 'array' ? [value.c === 'Array' ? '[' : `${value.c}(${value.n}) [`, ']'] : value.t === 'map' ? [`Map(${value.n}) {`, '}'] : [`Set(${value.n}) {`, '}']
+  return `${open}\n${rows.map((r) => deeper + r).join(',\n')}\n${indent}${close}`
+}
+
+/** Applies the %s, %d, %i, %f, %o, %O, %j and %c of a console format string. */
+export function applyFormat(args: Value[]): Value[] {
+  const [first, ...rest] = args
+  if (!first || first.t !== 'string' || !first.v.includes('%')) return args
+  let used = 0
+  const v = first.v.replace(/%([sdifoOjc%])/g, (all, kind: string) => {
+    if (kind === '%') return rest.length ? '%' : all
+    if (used >= rest.length) return all
+    const arg = rest[used++]
+    if (kind === 'c') return ''
+    if (kind === 's') return inline(arg)
+    if (kind === 'd' || kind === 'i' || kind === 'f') {
+      const n = arg.t === 'prim' || arg.t === 'string' ? (kind === 'i' ? parseInt(arg.v, 10) : kind === 'f' ? parseFloat(arg.v) : arg.v.endsWith('n') ? arg.v : Number(arg.v)) : NaN
+      return String(n)
+    }
+    return inline(arg, 200, true)
+  })
+  return [{ t: 'string', v }, ...rest.slice(used)]
+}
+
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;]*[A-Za-z]/g
+
+export function inlineArgs(args: Value[], max: number): string {
+  const parts: string[] = []
+  let length = 0
+  for (const arg of args) {
+    if (length > max) break
+    const part = inline(arg, max - length)
+    parts.push(part)
+    length += part.length + 1
+  }
+  const line = parts.join(' ').replace(ANSI, '').replace(/\s+/g, ' ').trim()
+  return line.length > max ? line.slice(0, max - 1) + '…' : line
+}
+
+export function prettyArgs(args: Value[]): string {
+  return args.map((a) => pretty(a)).join(args.some((a) => a.t !== 'string' && a.t !== 'prim' && a.t !== 'text') ? '\n' : ' ').replace(ANSI, '')
+}
+
+/** The children to show below a value in a tree. */
+export function children(value: Value): [string, Value][] {
+  let items: [string, Value][] = []
+  if (value.t === 'object') items = value.p
+  else if (value.t === 'error') items = [...value.p]
+  else if (value.t === 'array' || value.t === 'set') items = value.p.map((v, i) => [String(i), v])
+  else if (value.t === 'map') items = value.p.map(([k, v]) => [inline(k, 60, true), v])
+  const more = 'x' in value && value.t !== 'string' ? value.x : undefined
+  return more ? [...items, ['…', { t: 'text', v: `${more} more` }]] : items
+}

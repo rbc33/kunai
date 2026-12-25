@@ -1,0 +1,264 @@
+{
+  "name": "kunai",
+  "displayName": "Kunai — inline console.log",
+  "description": "Free and open source: console.log values, runtime errors and network requests next to the line that produced them. Node.js, browsers and any dev server, zero config.",
+  "version": "0.1.0",
+  "publisher": "rbc33",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rbc33/kunai.git"
+  },
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Debuggers",
+    "Other"
+  ],
+  "keywords": [
+    "console.log",
+    "inline",
+    "logs",
+    "errors",
+    "javascript",
+    "typescript"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": true
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "kunai.showMenu",
+        "title": "Show Menu",
+        "category": "Kunai"
+      },
+      {
+        "command": "kunai.clear",
+        "title": "Clear Logs",
+        "category": "Kunai",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "kunai.filter",
+        "title": "Filter Logs",
+        "category": "Kunai",
+        "icon": "$(filter)"
+      },
+      {
+        "command": "kunai.toggleInline",
+        "title": "Toggle Inline Values",
+        "category": "Kunai",
+        "icon": "$(eye)"
+      },
+      {
+        "command": "kunai.togglePause",
+        "title": "Pause / Resume Capture",
+        "category": "Kunai",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "kunai.copyShellSetup",
+        "title": "Copy Setup Line for External Terminals",
+        "category": "Kunai"
+      },
+      {
+        "command": "kunai.copyScriptTag",
+        "title": "Copy <script> Tag (PHP, static or non-Node servers)",
+        "category": "Kunai"
+      },
+      {
+        "command": "kunai.copyValue",
+        "title": "Copy Value",
+        "category": "Kunai",
+        "icon": "$(copy)"
+      },
+      {
+        "command": "kunai.openLocation",
+        "title": "Go to Source",
+        "category": "Kunai"
+      }
+    ],
+    "keybindings": [
+      {
+        "command": "kunai.clear",
+        "key": "ctrl+alt+k",
+        "mac": "cmd+alt+k"
+      }
+    ],
+    "viewsContainers": {
+      "panel": [
+        {
+          "id": "kunai",
+          "title": "Kunai",
+          "icon": "media/kunai.svg"
+        }
+      ]
+    },
+    "views": {
+      "kunai": [
+        {
+          "id": "kunai.logs",
+          "name": "Logs",
+          "icon": "media/kunai.svg",
+          "contextualTitle": "Kunai"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "kunai.logs",
+        "contents": "No logs yet. Open a new terminal here and run your app as usual (npm run dev, node app.js…).\n[Use an external terminal](command:kunai.copyShellSetup)\n[Use a <script> tag](command:kunai.copyScriptTag)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "kunai.filter",
+          "when": "view == kunai.logs",
+          "group": "navigation@1"
+        },
+        {
+          "command": "kunai.togglePause",
+          "when": "view == kunai.logs",
+          "group": "navigation@2"
+        },
+        {
+          "command": "kunai.toggleInline",
+          "when": "view == kunai.logs",
+          "group": "navigation@3"
+        },
+        {
+          "command": "kunai.clear",
+          "when": "view == kunai.logs",
+          "group": "navigation@4"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "kunai.copyValue",
+          "when": "view == kunai.logs",
+          "group": "inline"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "kunai.copyValue",
+          "when": "false"
+        },
+        {
+          "command": "kunai.openLocation",
+          "when": "false"
+        }
+      ]
+    },
+    "colors": [
+      {
+        "id": "kunai.log",
+        "description": "Inline console.log values",
+        "defaults": {
+          "dark": "#6fb3d2",
+          "light": "#1f6f94",
+          "highContrast": "#9cdcfe",
+          "highContrastLight": "#0f4a85"
+        }
+      },
+      {
+        "id": "kunai.warn",
+        "description": "Inline warnings",
+        "defaults": {
+          "dark": "#d7a65f",
+          "light": "#8f5a00",
+          "highContrast": "#ffd37f",
+          "highContrastLight": "#6b4400"
+        }
+      },
+      {
+        "id": "kunai.error",
+        "description": "Inline errors",
+        "defaults": {
+          "dark": "#ec7a7a",
+          "light": "#b3261e",
+          "highContrast": "#ff9b9b",
+          "highContrastLight": "#8c1610"
+        }
+      },
+      {
+        "id": "kunai.network",
+        "description": "Inline network requests",
+        "defaults": {
+          "dark": "#a594e0",
+          "light": "#5d47a8",
+          "highContrast": "#c9bbff",
+          "highContrastLight": "#432f8a"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "Kunai",
+      "properties": {
+        "kunai.inline.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show values at the end of the line that logged them."
+        },
+        "kunai.inline.maxLength": {
+          "type": "number",
+          "default": 160,
+          "minimum": 20,
+          "maximum": 1000,
+          "description": "Maximum characters of an inline value."
+        },
+        "kunai.captureNetwork": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show fetch and XMLHttpRequest calls. Response bodies stay on your machine."
+        },
+        "kunai.injectTerminals": {
+          "type": "boolean",
+          "default": true,
+          "description": "Prepare new integrated terminals so Node.js processes report to Kunai."
+        },
+        "kunai.preserveLogs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep old logs when a page reloads or a process restarts."
+        },
+        "kunai.maxLogs": {
+          "type": "number",
+          "default": 1000,
+          "minimum": 50,
+          "maximum": 20000,
+          "description": "Maximum number of logs kept."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "watch": "node scripts/build.mjs --watch",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "package": "npm run typecheck && npm run build && vsce package --no-dependencies -o kunai.vsix"
+  },
+  "devDependencies": {
+    "@jridgewell/trace-mapping": "^0.3.31",
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "typescript": "^5.9.3"
+  }
+}
