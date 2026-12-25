@@ -101,6 +101,17 @@ export function serialize(value: unknown): Value {
     }
     if (typeof window !== 'undefined' && o === window) return { t: 'text', v: 'Window' }
     const array = Array.isArray(o)
+    const kind = (o as { $$typeof?: unknown }).$$typeof
+    if (typeof kind === 'symbol' && /^react\..*element$/.test(kind.description ?? '') && depth < MAX_DEPTH) {
+      // An element holds React's whole tree. Its type and props are what the user wrote.
+      const { type, key, props: given } = o as { type?: any; key?: unknown; props?: object }
+      const name = typeof type === 'string' ? type : type?.displayName || type?.name || type?.type?.name || (typeof type === 'symbol' ? 'Fragment' : 'Component')
+      seen.push(o)
+      const shown = props(given ?? {}, depth)
+      seen.pop()
+      if (key !== null && key !== undefined) shown.p.unshift(['key', { t: 'string', v: String(key) }])
+      return { t: 'object', c: `<${name}>`, ...shown }
+    }
     const c = className(o)
     if (depth >= MAX_DEPTH || budget <= 0) return { t: 'text', v: array ? `Array(${(o as unknown[]).length})` : `${c} {…}` }
     seen.push(o)

@@ -26,6 +26,18 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 
 ![An object as a graph, with the changed values marked](media/graph.png)
 
+## Logpoints and coverage
+
+![Logpoints in two functions, and the coverage in the margin](media/logpoints.png)
+
+**Logpoints.** Put a breakpoint (F9, or `Cmd+Alt+L` / `Ctrl+Alt+L`) on a line and its value appears next to it, without pausing and without a `console.log`. On the first line of a function or a class, you see its arguments and every line inside. A breakpoint's log message (`user {user.name}`) and condition work as usual.
+
+**Coverage.** Run *Kunai: Toggle Coverage*. Green lines have run, red ones have not, and half-filled ones ran partly.
+
+The first time, restart your program or reload the page. After that, logpoints come and go while it runs. A new message or condition needs the file to load again: save it, or reload.
+
+They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages whose server sends each file on its own, such as Vite and plain scripts. Not yet in Next.js or webpack pages, Vue and Svelte are untested, and Bun is not supported. Kunai adds the probes in memory while your code loads, and only while you use one of the two. Programs under a debugger are left alone.
+
 ## AI agents (MCP)
 
 Kunai has an MCP server, so an agent can see what your code really does: the logged values, the errors with their stack in your source files, and the requests. Run *Kunai: Connect an AI Agent (MCP)* and choose yours. For Claude Code it is:
@@ -39,6 +51,7 @@ claude mcp add --scope user kunai -- node ~/.kunai/mcp.cjs
 | `get_logs` | Lists logs, errors and requests, by level, file, line or text |
 | `get_value` | A complete value, or a part of it such as `items[0].price` |
 | `wait_for_logs` | Waits for a log, to check a change right after making it |
+| `get_coverage` | Which lines of a file ran, and which never did |
 | `clear_logs` | Empties the list |
 
 The project has to be open in the editor. What an agent reads is sent to its AI provider, so mind what your app logs.
@@ -57,6 +70,7 @@ Kunai sends nothing out of your machine: the extension listens on `127.0.0.1` wi
 
 - Servers over HTTP/2 (such as Vite with `https`) do not get the script automatically: use the `<script>` tag.
 - Requests of Node's `http` module, which axios uses on servers, are not shown. `fetch` is.
+- While logpoints or coverage are on, the code that Node prints above an uncaught error includes Kunai's probes. The line is right.
 - Deno, Web Workers and service workers are not captured.
 - Getters are shown as `(getter)`, not run.
 

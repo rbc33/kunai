@@ -37,6 +37,13 @@ export async function workspace(files = {}, folder) {
       await sleep(150)
       return { code, output: child.output }
     },
+    /** Sets the breakpoints of the pretend editor: { 'a.js': [3, { line: 4, message }] }. */
+    points(files, instrument = true) {
+      const points = {}
+      for (const [name, list] of Object.entries(files)) points[path.join(root, name)] = list.map((p) => (typeof p === 'number' ? { line: p } : p))
+      server.configure(true, { version: Date.now() + Math.random(), instrument, points })
+    },
+    coverage: (name) => Object.fromEntries([...(store.coverageOf(path.join(root, name)) ?? [])].map(([l, [r, t]]) => [l + 1, r === 0 ? 'none' : r < t ? 'part' : 'full'])),
     /** ["file:line level text"] */
     lines: () => store.logs.map((l) => `${l.at ? `${path.relative(root, l.at.file)}:${l.at.line + 1}` : '-'} ${l.level} ${inlineArgs(l.args, 200)}`),
     close() {

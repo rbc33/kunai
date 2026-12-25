@@ -19,6 +19,8 @@ export interface RawEntry {
   args: Value[]
   stack: string
   time: number
+  /** A logpoint knows its place (1-based), and the line of the breakpoint that asked for it. */
+  at?: { file: string; line: number; point: number }
 }
 
 export interface Session {
@@ -32,6 +34,8 @@ export interface Session {
   ppid?: number
   /** Started by a tool inside node_modules, such as a test runner's workers. */
   tool?: boolean
+  /** Its code has probes. */
+  instrumented?: boolean
 }
 
 export interface Batch {
@@ -41,6 +45,43 @@ export interface Batch {
   dropped?: number
   /** Script URLs loaded by the page, or files loaded by the program, to find code that a bundler wrapped in eval. */
   scripts?: string[]
+  coverage?: FileCoverage[]
+}
+
+/** [line, probes that ran, probes], 1-based. */
+export interface FileCoverage {
+  file: string
+  lines: [number, number, number][]
+}
+
+/** A breakpoint of the editor that logs. 1-based. */
+export interface Point {
+  line: number
+  /** With {expressions}. Without it, the value of the line. */
+  message?: string
+  condition?: string
+}
+
+/** What the editor asks from running programs. */
+export interface Control {
+  version: number
+  /** Add probes to the code that loads from now on. */
+  instrument: boolean
+  points: Record<string, Point[]>
+}
+
+/** What an instrumented module knows about its probes. */
+export interface ProbeTable {
+  /** Source files. */
+  f: string[]
+  /** Per probe: file, first and last line. */
+  l: [number, number, number][]
+  /** Per probe: what to show before its value. */
+  t: Record<number, string>
+  /** Functions and classes: file, first and last line, first probe, and the one after the last. */
+  g: [number, number, number, number, number][]
+  /** Messages and conditions that were compiled in. */
+  c?: Record<number, Point>
 }
 
 /** Added by the Node hook when it relays a page's batch. */
@@ -56,4 +97,5 @@ export interface Registration {
   token: string
   folders: string[]
   network: boolean
+  control?: Control
 }

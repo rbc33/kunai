@@ -1,6 +1,7 @@
 // Runs in the page, before any other script.
-import type { Batch, RawEntry, Session } from '../protocol'
+import type { Batch, Control, RawEntry, Session } from '../protocol'
 import { EVAL_BUNDLE, patchConsole, patchFetch, patchXhr, Queue, sendUncaught } from './capture'
+import { Probes } from './probes'
 
 ;(() => {
   const w = window as any
@@ -23,7 +24,7 @@ import { EVAL_BUNDLE, patchConsole, patchFetch, patchXhr, Queue, sendUncaught } 
     tab = sessionStorage.getItem('__kunai') || tab
     sessionStorage.setItem('__kunai', tab)
   } catch {}
-  const session: Session = { id: random(), key: `${location.origin}#${tab}`, kind: 'browser', name: location.host || 'page' }
+  const session: Session = { id: random(), key: `${location.origin}#${tab}`, kind: 'browser', name: location.host || 'page', instrumented: w.__kunaiControl ? true : undefined }
 
   function scripts(): string[] {
     try {
@@ -62,5 +63,41 @@ import { EVAL_BUNDLE, patchConsole, patchFetch, patchXhr, Queue, sendUncaught } 
     sendUncaught(send, e.error || new Error(e.message), e.filename ? `at ${e.filename}:${e.lineno}:${e.colno || 1}` : '')
   }, true)
   w.addEventListener('unhandledrejection', (e: PromiseRejectionEvent) => sendUncaught(send, e.reason))
-  w.addEventListener('pagehide', () => queue.flush())
+  w.addEventListener('pagehide', () => {
+    queue.flush()
+    sendCoverage()
+  })
+
+  // Logpoints and coverage, in the scripts that the dev server sent with probes.
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const later = setTimeout.bind(w) as typeof setTimeout
+  const sendCoverage = () => {
+    timer = undefined
+    const coverage = probes.take()
+    if (coverage.length) post({ id: random(), session, entries: [], coverage })
+  }
+  const probes = new Probes(send, () => {
+    timer ??= later(sendCoverage, 300)
+    listen()
+  })
+  w.__kunaiProbes = probes.make
+  let control: Control | undefined = w.__kunaiControl
+  if (control) probes.apply(control)
+
+  let listening = false
+  /** Asks for the editor's breakpoints. The answer comes when they change. */
+  function listen(): void {
+    if (listening || !nativeFetch || !control) return
+    listening = true
+    const again = (ms: number) => later(() => {
+      listening = false
+      listen()
+    }, ms)
+    if (document.hidden) return void document.addEventListener('visibilitychange', () => again(0), { once: true })
+    nativeFetch(`${endpoint.origin}/__kunai/control?v=${control.version}`, { credentials: 'omit' }).then((r: Response) => r.json()).then((next: Control) => {
+      control = next
+      probes.apply(next)
+      again(50)
+    }).catch(() => again(5000))
+  }
 })()

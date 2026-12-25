@@ -2,7 +2,7 @@
   "name": "kunai",
   "displayName": "Kunai — inline console.log",
   "description": "Free and open source: console.log values, runtime errors and network requests next to the line that produced them. Node.js, browsers and any dev server, zero config.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "publisher": "rbc33",
   "license": "MIT",
   "repository": {
@@ -75,6 +75,18 @@
         "category": "Kunai"
       },
       {
+        "command": "kunai.toggleLogpoint",
+        "title": "Toggle Logpoint",
+        "category": "Kunai",
+        "icon": "$(debug-breakpoint-log)"
+      },
+      {
+        "command": "kunai.toggleCoverage",
+        "title": "Toggle Coverage",
+        "category": "Kunai",
+        "icon": "$(shield)"
+      },
+      {
         "command": "kunai.connectAgent",
         "title": "Connect an AI Agent (MCP)",
         "category": "Kunai"
@@ -112,6 +124,12 @@
         "command": "kunai.clear",
         "key": "ctrl+alt+k",
         "mac": "cmd+alt+k"
+      },
+      {
+        "command": "kunai.toggleLogpoint",
+        "key": "ctrl+alt+l",
+        "mac": "cmd+alt+l",
+        "when": "editorTextFocus"
       }
     ],
     "viewsContainers": {
@@ -153,6 +171,11 @@
         },
         {
           "command": "kunai.toggleInline",
+          "when": "view == kunai.logs",
+          "group": "navigation@3"
+        },
+        {
+          "command": "kunai.toggleCoverage",
           "when": "view == kunai.logs",
           "group": "navigation@3"
         },
@@ -263,6 +286,16 @@
           "minimum": 50,
           "maximum": 20000,
           "description": "Maximum number of logs kept."
+        },
+        "kunai.logpoints.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Log the value of a line that has a breakpoint, without pausing and without changing your code. Programs started with a debugger are left alone."
+        },
+        "kunai.coverage.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Mark the lines that have run. Programs run somewhat slower while this is on."
         }
       }
     }
@@ -275,10 +308,12 @@
     "package": "npm run typecheck && npm run build && vsce package --no-dependencies -o kunai.vsix"
   },
   "devDependencies": {
+    "@jridgewell/sourcemap-codec": "^1.6.0",
     "@jridgewell/trace-mapping": "^0.3.31",
     "@types/node": "^20.19.43",
     "@types/vscode": "^1.85.0",
     "@vscode/vsce": "^4.1.1",
+    "acorn": "^8.19.2",
     "esbuild": "^0.28.2",
     "typescript": "^5.9.3"
   }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.0
+
+- Logpoints: a breakpoint shows the value of its line, without pausing and without changing your code. On the first line of a function or a class it covers all of it. Messages with `{expressions}` and conditions work too.
+- Coverage: marks the lines that have run, in the server and in the page.
+- `get_coverage` for AI agents.
+- React elements are shown as `<Button> {…props}`.
+
 ## 0.3.0
 
 - MCP server: AI agents can read the logs, errors and requests of your app, and wait for new ones.

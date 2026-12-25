@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
-import type { Batch, Registration, Via } from './protocol'
+import type { Batch, Control, Registration, Via } from './protocol'
 
 const MAX_BODY = 20 * 1024 * 1024
 
@@ -23,7 +23,7 @@ function writeAtomic(file: string, data: string | Buffer): void {
 export function installRuntime(dist: string): { hook: string; mcp: string } {
   const home = kunaiHome()
   fs.mkdirSync(path.join(home, 'servers'), { recursive: true, mode: 0o700 })
-  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs']) {
+  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs', 'loader.cjs']) {
     const data = fs.readFileSync(path.join(dist, name))
     const target = path.join(home, name)
     if (!fs.existsSync(target) || !fs.readFileSync(target).equals(data)) writeAtomic(target, data)
@@ -36,7 +36,7 @@ function parseBatch(body: string): Batch | undefined {
     const batch = JSON.parse(body) as Batch
     const { session } = batch
     const ok = typeof batch.id === 'string' && Array.isArray(batch.entries) && session && typeof session.id === 'string' && typeof session.key === 'string'
-    return ok && batch.entries.every((e) => Array.isArray(e.args) && typeof e.stack === 'string') ? batch : undefined
+    return ok && (batch.coverage === undefined || Array.isArray(batch.coverage)) && batch.entries.every((e) => Array.isArray(e.args) && typeof e.stack === 'string') ? batch : undefined
   } catch {
     return undefined
   }
@@ -45,6 +45,7 @@ function parseBatch(body: string): Batch | undefined {
 /** Receives batches from programs and pages. It listens on this machine only, and every request needs the token. */
 export class Server {
   port = 0
+  private control: Control = { version: 0, instrument: false, points: {} }
   readonly id: string
   private readonly server = http.createServer((req, res) => this.handle(req, res))
   private readonly file: string
@@ -88,9 +89,10 @@ export class Server {
     this.spoolTimer = setInterval(() => this.readSpool(), 2000)
   }
 
-  configure(network: boolean): void {
+  configure(network: boolean, control: Control): void {
     this.network = network
-    this.register()
+    this.control = control
+    if (this.port) this.register()
   }
 
   private register(): void {
@@ -101,7 +103,7 @@ export class Server {
         folders.add(fs.realpathSync(folder))
       } catch {}
     }
-    const registration: Registration = { port: this.port, token: this.token, folders: [...folders], network: this.network }
+    const registration: Registration = { port: this.port, token: this.token, folders: [...folders], network: this.network, control: this.control }
     writeAtomic(this.file, JSON.stringify(registration))
   }
 

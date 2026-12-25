@@ -180,6 +180,18 @@ export class Resolver {
     return this.at(this.inWorkspace(file), frame.line, frame.column)
   }
 
+  /** The workspace file of a source name: a path, a URL path, or what a source map says. */
+  sourceFile(source: string, base: string, cwd: string): string | undefined {
+    const origin: Origin = { session: { id: '', key: '', kind: 'node', name: '', cwd } }
+    const file = this.fileOfSource(source, base, origin)
+    return file ?? (!base && source.startsWith('/') ? this.fileOfPath(source, origin) : undefined)
+  }
+
+  /** The same file as the workspace names it, if it is there. */
+  workspaceFile(file: string): string | undefined {
+    return this.inWorkspace(file)
+  }
+
   private at(file: string | undefined, line: number, column: number): Location | undefined {
     return file ? { file, line: Math.max(0, line - 1), column: Math.max(0, column - 1) } : undefined
   }

@@ -5,9 +5,11 @@ import http from 'node:http'
 import https from 'node:https'
 import nodeModule from 'node:module'
 import path from 'node:path'
-import type { Batch, RawEntry, Session } from '../protocol'
+import type { Batch, Control, RawEntry, Session } from '../protocol'
 import { EVAL_BUNDLE, patchConsole, patchFetch, Queue, sendUncaught } from './capture'
 import { wrapHtml } from './html'
+import type { Loader } from './loader'
+import { Probes } from './probes'
 import { contains, HOME, serversFor } from './registry'
 
 const PREFIX = '/__kunai/'
@@ -33,6 +35,11 @@ function main(): void {
   if (!found) return
   let server = found
 
+  let control: Control = found.registration.control ?? { version: 0, instrument: false, points: {} }
+  // Under a debugger the breakpoints are its own, and its columns have to be the real ones.
+  const debugged = /--inspect/.test(`${process.execArgv.join(' ')} ${env.NODE_OPTIONS ?? ''}`)
+  const instrumented = control.instrument && !debugged && !process.versions.bun
+
   const request = http.request
   const later = setTimeout
   const { id: serverId } = found
@@ -54,6 +61,7 @@ function main(): void {
       pid: process.pid,
       ppid: process.ppid,
       tool: /[\\/]node_modules[\\/]/.test(main) || undefined,
+      instrumented: instrumented || undefined,
     })
   }
 
@@ -95,8 +103,8 @@ function main(): void {
   // Test runners kill their workers as soon as the last test ends, without an "exit" event. A request could be lost.
   const shortLived = threadId > 0 || (!!process.send && /[\\/]node_modules[\\/]/.test(program))
   let sent = 0
-  const queue = new Queue((entries, dropped) => {
-    const batch: Batch = { id: `${sessionId}.${sent++}`, session: describe(), entries, dropped }
+  const deliverBatch = (entries: RawEntry[], dropped?: number, coverage?: Batch['coverage']) => {
+    const batch: Batch = { id: `${sessionId}.${sent++}`, session: describe(), entries, dropped, coverage }
     if (entries.some((e) => EVAL_BUNDLE.test(e.stack))) {
       batch.scripts = Object.keys(require.cache).filter((f) => f.startsWith(cwd) && !/[\\/]node_modules[\\/]/.test(f)).slice(-500)
     }
@@ -104,12 +112,50 @@ function main(): void {
     if (shortLived && leaveFile(batch.id, body)) return
     pending.set(batch.id, body)
     deliver(body, {}, () => pending.delete(batch.id))
-  }, later, shortLived ? 0 : 40)
+  }
+  const queue = new Queue(deliverBatch, later, shortLived ? 0 : 40)
   const send = (e: RawEntry) => queue.push(e)
+
+  let coverageTimer: ReturnType<typeof setTimeout> | undefined
+  const sendCoverage = () => {
+    coverageTimer = undefined
+    const coverage = probes.take()
+    if (coverage.length) deliverBatch([], undefined, coverage)
+  }
+  const probes = new Probes(send, () => {
+    if (coverageTimer) return
+    coverageTimer = later(sendCoverage, shortLived ? 0 : 300)
+    // The "exit" event sends the rest.
+    if (!shortLived) coverageTimer.unref?.()
+  })
+  g.__kunaiProbes = probes.make
+  probes.apply(control)
+
+  /** Loaded with the first need: it brings a JavaScript parser. */
+  let loader: Loader | undefined
+  const getLoader = (): Loader => {
+    if (!loader) {
+      const { Loader: L } = require(path.join(HOME, 'loader.cjs')) as typeof import('./loader')
+      loader = new L(found.registration.folders, cwd, () => control)
+    }
+    return loader
+  }
+  if (instrumented) getLoader().installInNode()
+
+  // The editor writes its breakpoints in the registration. Pages wait for them here.
+  const waiting = new Set<() => void>()
+  fs.watchFile(path.join(HOME, 'servers', `${serverId}.json`), { interval: 400, persistent: false }, () => {
+    const next = findServer(cwd)?.registration.control
+    if (!next || next.version === control.version) return
+    control = next
+    probes.apply(control)
+    for (const wake of [...waiting]) wake()
+  })
 
   // Nothing asynchronous runs after "exit": what was not delivered is left in a file for the editor.
   process.on('exit', () => {
     queue.flush()
+    sendCoverage()
     for (const [id, body] of pending) leaveFile(id, body)
   })
 
@@ -143,9 +189,26 @@ function main(): void {
       try {
         source = fs.readFileSync(path.join(HOME, 'client.js'), 'utf8')
       } catch {}
-      return reply(200, 'text/javascript; charset=utf-8', source)
+      const start = control.instrument ? `window.__kunaiControl=${JSON.stringify(control).replace(/</g, '\\u003c')};` : ''
+      return reply(200, 'text/javascript; charset=utf-8', start + source)
     }
     const site = req.headers['sec-fetch-site']
+    if (req.method === 'GET' && req.url!.startsWith(PREFIX + 'control') && (!site || site === 'same-origin')) {
+      const answer = () => {
+        clearTimeout(timer)
+        waiting.delete(answer)
+        reply(200, 'application/json', JSON.stringify(control))
+      }
+      const timer = later(answer, 25000)
+      timer.unref?.()
+      waiting.add(answer)
+      res.on('close', () => {
+        clearTimeout(timer)
+        waiting.delete(answer)
+      })
+      if (!req.url!.endsWith(`=${control.version}`)) answer()
+      return
+    }
     if (req.method !== 'POST' || (site && site !== 'same-origin')) return reply(403)
     const chunks: Buffer[] = []
     let size = 0
@@ -171,6 +234,7 @@ function main(): void {
             relay(req, res)
             return true
           }
+          if (control.instrument) getLoader().wrapScript(req, res)
           wrapHtml(req, res, `${PREFIX}client.js${server.registration.network ? '' : '?net=0'}`)
         } catch {}
       }

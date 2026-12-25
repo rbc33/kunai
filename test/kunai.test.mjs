@@ -253,9 +253,108 @@ test('MCP: both generations of the protocol, and its errors', async (t) => {
   assert.deepEqual((await rpc('server/discover', { _meta })).result.supportedVersions, ['2026-07-28'])
   const { result } = await rpc('tools/list', { _meta })
   assert.equal(result.resultType, 'complete')
-  assert.equal(result.tools.length, 4)
+  assert.equal(result.tools.length, 5)
   assert.equal((await rpc('tools/list', { _meta: { ..._meta, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } })).error.code, -32022)
   assert.equal((await rpc('nope')).error.code, -32601)
   assert.match(await call('get_logs', { folder: '/somewhere/else' }), /^ERROR Kunai is not running for \/somewhere\/else/)
   assert.match(await call('get_logs', { folder: path.dirname(ws.root) }), /^(No logs yet|ERROR Several projects)/)
+})
+
+const SHOP = `function price(item, rate = 0.21) {
+  const base = item.price
+  if (base > 100) {
+    return 0
+  }
+  return base * (1 + rate)
+}
+const items = [{ price: 10 }, { price: 20 }]
+let total = 0
+for (const item of items) {
+  total += price(item)
+}
+const names = items.map((i) => i.price)
+`
+
+for (const [kind, name] of [['CommonJS', 'shop.js'], ['ES module', 'shop.mjs']]) {
+  test(`logpoints show the value of a line: ${kind}`, async (t) => {
+    const ws = await workspace({ [name]: SHOP + "console.log('end', total)\n" })
+    t.after(() => ws.close())
+    ws.points({ [name]: [2, 3, 6, 8, 10, 11] })
+    const { code, output } = await ws.run('node', [name])
+    assert.equal(code, 0, output)
+    assert.match(output, /^end 36\.3/)
+    assert.deepEqual(ws.lines().map((l) => l.replace(/^.*?:(\d+) log /, '$1 ')), [
+      '8 items = [{price: 10}, {price: 20}]',
+      '10 item = {price: 10}', '2 base = 10', '3 if base > 100 → false', '6 returns 12.1', '11 total = 12.1',
+      '10 item = {price: 20}', '2 base = 20', '3 if base > 100 → false', '6 returns 24.2', '11 total = 36.3',
+      '14 end 36.3',
+    ])
+  })
+}
+
+test('logpoints: a whole function, messages, conditions, and a line inside a statement', async (t) => {
+  const ws = await workspace({ 'a.js': SHOP + "const obj = {\n  a: 1,\n  b: 2,\n}\n" })
+  t.after(() => ws.close())
+  const run = async (points) => { ws.store.clear(); ws.points({ 'a.js': points }); await ws.run('node', ['a.js']); return ws.lines().map((l) => l.replace(/^.*?:(\d+) log /, '$1 ')) }
+  assert.deepEqual((await run([1])).slice(0, 4), ['1 price() {item: {price: 10}, rate: 0.21}', '2 base = 10', '3 if base > 100 → false', '6 returns 12.1'])
+  assert.deepEqual(await run([{ line: 2, message: 'price {item.price} and {base * 2}' }]), ['2 price 10 and 20', '2 price 20 and 40'])
+  assert.deepEqual(await run([{ line: 2, condition: 'base > 15' }]), ['2 reached'])
+  assert.deepEqual(await run([{ line: 2, message: 'big {base}', condition: 'base > 15' }]), ['2 big 20'])
+  assert.deepEqual(await run([{ line: 2, message: 'broken {nope.x}' }]), ['2 Logpoint failed: nope is not defined', '2 Logpoint failed: nope is not defined'])
+  assert.deepEqual(await run([15]), ['14 obj = {a: 1, b: 2}'])
+  assert.deepEqual(await run([]), [])
+})
+
+test('logpoints change while the program runs, and leave with their breakpoint', async (t) => {
+  const ws = await workspace({ 'live.js': "let n = 0\nsetInterval(() => {\n  n++\n  const double = n * 2\n}, 30)\n" })
+  t.after(() => ws.close())
+  ws.points({})
+  ws.start('node', ['live.js'])
+  await sleep(500)
+  assert.deepEqual(ws.lines(), [])
+  ws.points({ 'live.js': [4] })
+  await until(() => ws.lines().some((l) => /^live\.js:4 log double = \d+$/.test(l)))
+  ws.points({})
+  await sleep(700)
+  const count = ws.lines().length
+  await sleep(200)
+  assert.equal(ws.lines().length, count)
+  ws.store.keepPoints(() => false)
+  assert.equal(ws.lines().length, 0)
+})
+
+test('coverage: what ran, what did not, and nothing for a program without probes', async (t) => {
+  const ws = await workspace({ 'c.js': SHOP + "if (total) total++; else total--\nconsole.log('done')\n" })
+  t.after(() => ws.close())
+  ws.points({})
+  await ws.run('node', ['c.js'])
+  assert.deepEqual(ws.coverage('c.js'), { 1: 'full', 2: 'full', 3: 'full', 4: 'none', 6: 'full', 8: 'full', 9: 'full', 10: 'full', 11: 'full', 13: 'full', 14: 'part', 15: 'full' })
+  ws.points({}, false)
+  await ws.run('node', ['c.js'])
+  assert.deepEqual(ws.coverage('c.js'), {})
+})
+
+test('logpoints in TypeScript, compiled or run by Node, keep their lines and the stacks', async (t) => {
+  const code = "interface A { x: number }\n\nconst a: A = { x: 1 }\nfunction fail(v: A): never {\n  throw new Error('no ' + v.x)\n}\ntry { fail(a) } catch (e) { console.error(e) }\nexport {}\n"
+  const ws = await workspace({ 'src/m.ts': code })
+  t.after(() => ws.close())
+  await esbuild.build({ entryPoints: [path.join(ws.root, 'src/m.ts')], outfile: path.join(ws.root, 'out/m.js'), sourcemap: true, bundle: true, platform: 'node' })
+  ws.points({ 'src/m.ts': [3, 5] })
+  for (const args of [['out/m.js'], ['--experimental-strip-types', 'src/m.ts']]) {
+    ws.store.clear()
+    const { output } = await ws.run('node', args)
+    const lines = ws.lines()
+    assert.equal(lines[0], 'src/m.ts:3 log a = {x: 1}', args + output)
+    assert.match(lines[1], /^src\/m\.ts:5 log throws Error: no 1/)
+    assert.match(lines[2], /^src\/m\.ts:7 error Error: no 1/)
+    assert.match(lines[3], /^src\/m\.ts:5 error Error: no 1/)
+  }
+})
+
+test('functions that run elsewhere have no probes', async (t) => {
+  const ws = await workspace({ 'p.js': "const page = { evaluate: (f) => new Function('return (' + f + ')()')() }\nconst n = page.evaluate(() => {\n  const x = 41\n  return x + 1\n})\nconsole.log(n)\n" })
+  t.after(() => ws.close())
+  ws.points({ 'p.js': [2] })
+  await ws.run('node', ['p.js'])
+  assert.deepEqual(ws.lines(), ['p.js:2 log n = 42', 'p.js:6 log 42'])
 })

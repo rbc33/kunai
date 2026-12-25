@@ -56,7 +56,7 @@ export class InlineValues implements vscode.Disposable {
         const end = editor.document.lineAt(line).range.end
         const count = own.length || logs.length
         const times = count > 1 ? `  ×${count}` : ''
-        const mark = last.method === 'uncaught' || last.method === 'thrown' ? '✖ ' : ''
+        const mark = last.method === 'uncaught' || last.method === 'thrown' ? '✖ ' : last.method === 'logpoint' ? '◆ ' : ''
         const value = inlineLog(last, this.maxLength) || "''"
         options.get(last.level)?.push({
           range: new vscode.Range(end, end),

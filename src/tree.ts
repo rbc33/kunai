@@ -89,7 +89,7 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
     const item = new vscode.TreeItem(inlineLog(log, 300) || "''", expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
     item.id = String(log.id)
     item.contextValue = graphValue(log.args) ? 'log-graph' : 'log'
-    item.iconPath = new vscode.ThemeIcon(ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
+    item.iconPath = new vscode.ThemeIcon(log.method === 'logpoint' ? 'debug-breakpoint-log' : ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
     const where = log.at ? `${path.basename(log.at.file)}:${log.at.line + 1}` : log.session.name
     item.description = [times > 1 ? `×${times}` : '', where, new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')
     // Not a plain string: RSCode draws only its first line inside the box.

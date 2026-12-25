@@ -4,6 +4,7 @@ import * as vscode from 'vscode'
 import { pretty, prettyLog } from './format'
 import { GraphPanel, graphValue } from './graph'
 import { InlineValues } from './inline'
+import { Points, toggleLogpoint } from './points'
 import { Queries } from './query'
 import { Resolver } from './resolver'
 import { installRuntime, Server } from './server'
@@ -24,7 +25,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 90)
   status.name = 'Kunai'
   status.command = 'kunai.showMenu'
-  context.subscriptions.push(inline, tree, graph, status)
+  const points = new Points(store, vscode.Uri.joinPath(context.extensionUri, 'media'), (control) => server?.configure(config('captureNetwork'), control))
+  context.subscriptions.push(inline, tree, graph, points, status)
 
   // Forward slashes: a backslash is an escape in NODE_OPTIONS.
   const runtime = installRuntime(path.join(context.extensionPath, 'dist'))
@@ -48,6 +50,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (folders.length) {
       const next = new Server(folders, token!, config('captureNetwork'), (batch, via) => void store.add(batch, via), (tool, args) => queries.answer(tool, args))
       try {
+        next.configure(config('captureNetwork'), points.control)
         await next.start()
         server = next
       } catch (e) {
@@ -60,8 +63,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   function showStatus(): void {
     const errors = store.logs.reduce((n, log) => n + (log.level === 'error' ? 1 : 0), 0)
-    status.text = failure || !server ? '$(circle-slash) Kunai' : store.paused ? '$(debug-pause) Kunai' : `$(terminal) Kunai ${store.logs.length}${errors ? `  $(error) ${errors}` : ''}`
-    status.tooltip = failure ? `Kunai could not start: ${failure}` : !server ? 'Kunai needs an open folder' : 'Kunai: inline logs'
+    const file = vscode.window.activeTextEditor?.document.uri.fsPath
+    const percent = file ? points.percent(file) : undefined
+    status.text = failure || !server ? '$(circle-slash) Kunai' : store.paused ? '$(debug-pause) Kunai' : `$(terminal) Kunai ${store.logs.length}${errors ? `  $(error) ${errors}` : ''}${percent === undefined ? '' : `  $(shield) ${percent}%`}`
+    status.tooltip = failure ? `Kunai could not start: ${failure}` : !server ? 'Kunai needs an open folder' : percent === undefined ? 'Kunai: inline logs' : `Kunai: ${percent}% of the statements of this file have run`
     status.show()
   }
   context.subscriptions.push({ dispose: store.onChange(showStatus) })
@@ -71,6 +76,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     inline.maxLength = config('inline.maxLength')
     store.preserve = config('preserveLogs')
     store.max = config('maxLogs')
+    points.enabled = config('logpoints.enabled')
+    points.coverage = config('coverage.enabled')
+    points.update()
     const env = context.environmentVariableCollection
     env.clear()
     if (config('injectTerminals')) {
@@ -158,6 +166,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ], { title: 'Let an AI agent read the logs and errors of your app' })
     if (picked) await copy(picked.text, picked.note)
   })
+  command('toggleLogpoint', toggleLogpoint)
+  command('toggleCoverage', async () => {
+    const on = !points.coverage
+    await vscode.workspace.getConfiguration('kunai').update('coverage.enabled', on, vscode.ConfigurationTarget.Global)
+    vscode.window.setStatusBarMessage(`Kunai: coverage ${on ? 'on' : 'off'}`, 3000)
+  })
   command('copyScriptTag', () => {
     if (!server) return vscode.window.showWarningMessage('Kunai needs an open folder.')
     return copy(`<script src="http://127.0.0.1:${server.port}/client.js?t=${server.token}${config('captureNetwork') ? '' : '&net=0'}"></script>`, 'Copied. Put it first in <head>, on your machine only: do not commit it.')
@@ -170,6 +184,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       { label: '$(filter) Filter logs', run: 'kunai.filter' },
       { label: store.paused ? '$(debug-start) Resume capture' : '$(debug-pause) Pause capture', run: 'kunai.togglePause' },
       { label: inline.enabled ? '$(eye-closed) Hide inline values' : '$(eye) Show inline values', run: 'kunai.toggleInline' },
+      { label: '$(debug-breakpoint-log) Toggle logpoint on this line', run: 'kunai.toggleLogpoint' },
+      { label: points.coverage ? '$(shield) Hide coverage' : '$(shield) Show coverage', run: 'kunai.toggleCoverage' },
       { label: '$(terminal) Copy setup line for external terminals', run: 'kunai.copyShellSetup' },
       { label: '$(hubot) Connect an AI agent (MCP)', run: 'kunai.connectAgent' },
       { label: '$(code) Copy <script> tag', run: 'kunai.copyScriptTag' },
@@ -180,12 +196,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   })
 
   context.subscriptions.push(
-    vscode.window.onDidChangeActiveTextEditor(() => void offerCodeRunner()),
+    vscode.window.onDidChangeActiveTextEditor(() => {
+      showStatus()
+      void offerCodeRunner()
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void restart()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('kunai')) return
       applyConfig()
-      server?.configure(config('captureNetwork'))
+      server?.configure(config('captureNetwork'), points.control)
+      showStatus()
     }),
     vscode.workspace.onDidChangeTextDocument((e) => {
       if (e.document.uri.scheme !== 'file') return
@@ -194,6 +214,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
         store.edit(e.document.uri.fsPath, change.range.start.line, change.range.start.character === 0, change.range.end.line - change.range.start.line, change.text.split('\n').length - 1)
       }
       inline.schedule()
+      points.schedule()
     }),
   )
 

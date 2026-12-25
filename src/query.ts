@@ -25,6 +25,8 @@ export class Queries {
         return this.logs(args)
       case 'get_value':
         return this.value(args)
+      case 'get_coverage':
+        return this.coverage(args)
       case 'wait_for_logs':
         return this.wait(args)
       case 'clear_logs': {
@@ -124,6 +126,19 @@ export class Queries {
     return fail(`#${log.id} has nothing at "${args.path}".${options.length ? ` Keys there: ${options.slice(0, 40).join(', ')}` : ''}`)
   }
 
+  private coverage(args: Args): Answer {
+    const file = this.store.covered().find((f) => f === args.file || f.endsWith(path.sep + path.normalize(String(args.file)).replace(/^\.[\\/]/, '')))
+    const lines = file && this.store.coverageOf(file)
+    if (!lines) {
+      const known = this.store.covered().map((f) => this.name(f))
+      return fail(`No coverage of ${args.file}. ${known.length ? `There is for: ${known.slice(0, 50).join(', ')}` : 'The user has to turn it on (Kunai: Toggle Coverage) and restart the program, or reload the page.'}`)
+    }
+    const all = [...lines].sort((a, b) => a[0] - b[0])
+    const pick = (test: (ran: number, total: number) => boolean) => ranges(all.filter(([, [r, t]]) => test(r, t)).map(([l]) => l + 1), all.map(([l]) => l + 1))
+    const ran = all.reduce((n, [, [r]]) => n + r, 0), total = all.reduce((n, [, [, t]]) => n + t, 0)
+    return { text: `${this.name(file!)}: ${ran} of ${total} statements have run since the program started.\nNever ran, lines: ${pick((r) => r === 0) || 'none'}\nPartly ran, lines: ${pick((r, t) => r > 0 && r < t) || 'none'}` }
+  }
+
   private wait(args: Args): Promise<Answer> {
     const seconds = Math.min(60, Math.max(1, Number(args.timeout_seconds) || 20))
     // Without "after", only what happens from now on counts.
@@ -148,4 +163,15 @@ export class Queries {
       check()
     })
   }
+}
+
+/** "3-5, 9": lines without a statement in between do not split a range. */
+function ranges(picked: number[], all: number[]): string {
+  const out: [number, number][] = []
+  for (const line of picked) {
+    const last = out[out.length - 1]
+    if (last && all.indexOf(line) === all.indexOf(last[1]) + 1) last[1] = line
+    else out.push([line, line])
+  }
+  return out.map(([a, b]) => (a === b ? String(a) : `${a}-${b}`)).join(', ')
 }

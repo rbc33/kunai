@@ -1,5 +1,5 @@
 import { applyFormat } from './format'
-import type { Batch, Level, Session, Value, Via } from './protocol'
+import type { Batch, FileCoverage, Level, Session, Value, Via } from './protocol'
 import type { Location, Resolver, Step } from './resolver'
 import { parseStack } from './stack'
 
@@ -16,7 +16,12 @@ export interface Log {
   trail?: Step[]
   /** An error's calls in the workspace, innermost first. */
   frames?: Step[]
+  /** The line (0-based) of the logpoint that made it. */
+  point?: number
 }
+
+/** 0-based line → probes that ran, and probes. */
+export type LineCoverage = Map<number, [number, number]>
 
 function isAlive(pid: number): boolean {
   try {
@@ -34,6 +39,8 @@ export class Store {
   preserve = false
   max = 1000
   private nextId = 1
+  /** By file, then by session: the server and the page may run the same file. */
+  private readonly coverage = new Map<string, Map<string, LineCoverage>>()
   private readonly sessions = new Map<string, Session>()
   private readonly batches = new Set<string>()
   private readonly listeners = new Set<() => void>()
@@ -62,6 +69,7 @@ export class Store {
   private async process(batch: Batch, via?: Via): Promise<void> {
     const { session } = batch
     let dirty = this.begin(session)
+    if (batch.coverage?.length) dirty = this.cover(session, batch.coverage) || dirty
     if (!this.paused) {
       const origin = { session, via, scripts: batch.scripts }
       const locations = new Map<string, Promise<Location | undefined>>()
@@ -73,14 +81,16 @@ export class Store {
       const added: Log[] = []
       for (const entry of batch.entries) {
         const args = applyFormat(entry.args)
-        const at = await locate(entry.stack)
+        const placed = entry.at && this.resolver.workspaceFile(String(entry.at.file))
+        const at = placed ? { file: placed, line: Number(entry.at!.line) - 1, column: 0 } : await locate(entry.stack)
+        const point = placed ? Number(entry.at!.point) - 1 : undefined
         // Without a line in the workspace, a program's log belongs to a tool. A page's log is still worth listing,
         // unless it is chatter of the dev server or of a library.
         if (!at && (session.kind === 'node' || (entry.level === 'log' && !parseStack(entry.stack).length))) continue
         const trail = entry.method === 'trace' ? await this.resolver.trail(entry.stack, origin) : undefined
         const failure = args.find((a) => a.t === 'error')
         const frames = failure?.t === 'error' && entry.level !== 'network' ? await this.resolver.trail(failure.stack || entry.stack, origin) : undefined
-        added.push({ id: this.nextId++, level: entry.level, method: entry.method, args, time: entry.time, at, session, trail, frames })
+        added.push({ id: this.nextId++, level: entry.level, method: entry.method, args, time: entry.time, at, session, trail, frames, point })
         // console.error(error): also mark the line that threw.
         const error = entry.method === 'uncaught' ? undefined : failure
         if (error?.t === 'error') {
@@ -109,10 +119,53 @@ export class Store {
       if (session.tool && previous.ppid === session.ppid) return false
     }
     this.sessions.set(session.key, session)
-    if (!previous || this.preserve) return false
+    if (!previous) return false
+    for (const [file, all] of this.coverage) if (all.delete(session.key) && !all.size) this.coverage.delete(file)
+    if (this.preserve) return false
     const before = this.logs.length
     this.logs = this.logs.filter((log) => log.session.key !== session.key)
     return this.logs.length !== before
+  }
+
+  private cover(session: Session, files: FileCoverage[]): boolean {
+    for (const { file: name, lines } of files) {
+      const file = this.resolver.workspaceFile(String(name))
+      if (!file || !Array.isArray(lines)) continue
+      let all = this.coverage.get(file)
+      if (!all) this.coverage.set(file, (all = new Map()))
+      all.set(session.key, new Map(lines.map(([line, ran, total]) => [line - 1, [ran, total]])))
+    }
+    return true
+  }
+
+  /** What ran of a file in any of its programs, or undefined if none of them reported it. */
+  coverageOf(file: string): LineCoverage | undefined {
+    const all = this.coverage.get(file)
+    if (!all?.size) return undefined
+    const lines: LineCoverage = new Map()
+    for (const one of all.values()) {
+      for (const [line, [ran, total]] of one) {
+        const known = lines.get(line)
+        lines.set(line, known ? [Math.max(known[0], ran), Math.max(known[1], total)] : [ran, total])
+      }
+    }
+    return lines
+  }
+
+  covered(): string[] {
+    return [...this.coverage.keys()]
+  }
+
+  /** Forgets the values of logpoints that are gone. */
+  keepPoints(has: (file: string, line: number) => boolean): void {
+    const before = this.logs.length
+    this.logs = this.logs.filter((log) => log.point === undefined || !log.at || has(log.at.file, log.point))
+    if (this.logs.length !== before) this.changed()
+  }
+
+  /** A program or page that runs without probes. */
+  get uninstrumented(): boolean {
+    return [...this.sessions.values()].some((s) => !s.instrumented && (s.kind === 'browser' || !s.pid || isAlive(s.pid)))
   }
 
   clear(): void {
@@ -124,17 +177,29 @@ export class Store {
   edit(file: string, start: number, startsAtLineStart: boolean, removed: number, added: number): void {
     if (removed === added) return
     let dirty = false
+    const move = (line: number): number | undefined => {
+      if (line < start || (line === start && !startsAtLineStart)) return line
+      if (line >= start + removed) return line + added - removed
+      return line - start < (startsAtLineStart ? added : added + 1) ? line : undefined
+    }
+    for (const [key, lines] of this.coverage.get(file) ?? []) {
+      const moved: LineCoverage = new Map()
+      for (const [line, value] of lines) {
+        const to = move(line)
+        if (to !== undefined) moved.set(to, value)
+      }
+      this.coverage.get(file)!.set(key, moved)
+      dirty = true
+    }
     this.logs = this.logs.filter((log) => {
       if (log.at?.file !== file) return true
-      const { line } = log.at
-      if (line < start || (line === start && !startsAtLineStart)) return true
-      if (line >= start + removed) {
-        log.at = { ...log.at, line: line + added - removed }
-        return (dirty = true)
-      }
-      if (line - start < (startsAtLineStart ? added : added + 1)) return true
+      if (log.point !== undefined) log.point = move(log.point) ?? log.point
+      const to = move(log.at.line)
+      if (to === log.at.line) return true
       dirty = true
-      return false
+      if (to === undefined) return false
+      log.at = { ...log.at, line: to }
+      return true
     })
     if (dirty) this.changed()
   }

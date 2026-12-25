@@ -2,6 +2,7 @@
 !dist/extension.js
 !dist/hook.cjs
 !dist/mcp.cjs
+!dist/loader.cjs
 !dist/client.js
 !dist/graph.js
 
@@ -11,3 +12,4 @@
 !package.json
 !media/icon.png
 !media/kunai.svg
+!media/coverage-*.svg
