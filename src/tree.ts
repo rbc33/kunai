@@ -92,7 +92,8 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
     item.iconPath = new vscode.ThemeIcon(ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
     const where = log.at ? `${path.basename(log.at.file)}:${log.at.line + 1}` : log.session.name
     item.description = [times > 1 ? `×${times}` : '', where, new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')
-    item.tooltip = prettyLog(log).slice(0, 3000)
+    // Not a plain string: RSCode draws only its first line inside the box.
+    item.tooltip = new vscode.MarkdownString().appendCodeblock(prettyLog(log).slice(0, 3000), 'javascript')
     if (log.at) item.command = { command: 'kunai.openLocation', title: 'Go to Source', arguments: [log.id] }
     return item
   }

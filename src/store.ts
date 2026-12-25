@@ -14,6 +14,8 @@ export interface Log {
   session: Session
   /** console.trace: the calls that led here. */
   trail?: Step[]
+  /** An error's calls in the workspace, innermost first. */
+  frames?: Step[]
 }
 
 function isAlive(pid: number): boolean {
@@ -76,13 +78,15 @@ export class Store {
         // unless it is chatter of the dev server or of a library.
         if (!at && (session.kind === 'node' || (entry.level === 'log' && !parseStack(entry.stack).length))) continue
         const trail = entry.method === 'trace' ? await this.resolver.trail(entry.stack, origin) : undefined
-        added.push({ id: this.nextId++, level: entry.level, method: entry.method, args, time: entry.time, at, session, trail })
+        const failure = args.find((a) => a.t === 'error')
+        const frames = failure?.t === 'error' && entry.level !== 'network' ? await this.resolver.trail(failure.stack || entry.stack, origin) : undefined
+        added.push({ id: this.nextId++, level: entry.level, method: entry.method, args, time: entry.time, at, session, trail, frames })
         // console.error(error): also mark the line that threw.
-        const error = entry.method === 'uncaught' ? undefined : args.find((a) => a.t === 'error')
+        const error = entry.method === 'uncaught' ? undefined : failure
         if (error?.t === 'error') {
           const thrown = await locate(error.stack)
           if (thrown && (thrown.file !== at?.file || thrown.line !== at.line)) {
-            added.push({ id: this.nextId++, level: 'error', method: 'thrown', args: [error], time: entry.time, at: thrown, session })
+            added.push({ id: this.nextId++, level: 'error', method: 'thrown', args: [error], time: entry.time, at: thrown, session, frames })
           }
         }
       }

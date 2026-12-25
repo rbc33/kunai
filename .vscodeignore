@@ -1,6 +1,7 @@
 **
 !dist/extension.js
 !dist/hook.cjs
+!dist/mcp.cjs
 !dist/client.js
 !dist/graph.js
 

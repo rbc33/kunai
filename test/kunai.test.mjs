@@ -3,8 +3,9 @@ import * as esbuild from 'esbuild'
 import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import { test } from 'node:test'
-import { inlineLog, prettyLog, sleep, until, workspace } from './helpers.mjs'
+import { inlineLog, mcp, prettyLog, sleep, until, workspace } from './helpers.mjs'
 
 const get = (port, url, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -189,4 +190,72 @@ await fetch(u, { method: 'PUT', body: new URLSearchParams({ q: 'z' }) })
   assert.match(lines[0], /^p\.mjs:2 network POST .* \{sent: \{a: 1\}, received: \{got: 7\}\}$/)
   assert.match(lines[1], /sent: \{name: 'Ana', pic: File x\.png \(3 bytes\)\}, received/)
   assert.match(lines[2], /^p\.mjs:5 .*sent: \{q: 'z'\}, received: \{got: 3\}/)
+})
+
+/** Talks to the MCP server as an agent does. */
+function agent(t, cwd, env) {
+  const child = spawn('node', [mcp], { cwd, env, stdio: ['pipe', 'pipe', 'inherit'] })
+  t.after(() => child.kill())
+  const waiting = new Map()
+  let rest = ''
+  child.stdout.on('data', (d) => {
+    const lines = (rest + d).split('\n')
+    rest = lines.pop()
+    for (const line of lines) { const m = JSON.parse(line); waiting.get(m.id)?.(m) }
+  })
+  let id = 0
+  const rpc = (method, params) => new Promise((resolve) => { waiting.set(++id, resolve); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n') })
+  const call = async (name, args = {}) => { const { result } = await rpc('tools/call', { name, arguments: args }); return (result.isError ? 'ERROR ' : '') + result.content[0].text }
+  return { rpc, call }
+}
+
+test('MCP: logs, values, errors and waiting', async (t) => {
+  const ws = await workspace({
+    'src/a.js': `const order = { id: 7, items: [{ sku: 'kunai', price: 14 }], note: 'x'.repeat(900) }
+console.log('order', order)
+console.log('tick'); console.log('tick')
+function pay() { throw new Error('no funds') }
+try { pay() } catch (e) { console.error('failed', e) }
+setTimeout(() => console.log('later'), 1500)
+`,
+  })
+  t.after(() => ws.close())
+  const { call } = agent(t, path.join(ws.root, 'src'), ws.env)
+  assert.match(await call('get_logs'), /^No logs yet/)
+  const child = ws.start('node', ['src/a.js'])
+  await until(() => ws.store.logs.length >= 5)
+  const all = await call('get_logs')
+  assert.match(all, /^#1 \d\d:\d\d:\d\d node log src\/a\.js:2  order \{id: 7/)
+  assert.match(all, /src\/a\.js:3 ×2  tick/)
+  assert.match(all, /error src\/a\.js:5  failed Error: no funds\n    at pay \(src\/a\.js:4\)\n/)
+  assert.match(all, /error thrown here src\/a\.js:4/)
+  assert.equal(await call('get_value', { id: 1, path: 'items[0].price' }), '14')
+  assert.ok((await call('get_value', { id: 1 })).includes('x'.repeat(900)))
+  assert.match(await call('get_value', { id: 1, path: 'items[0].cost' }), /^ERROR #1 has nothing at .* Keys there: sku, price$/)
+  assert.match(await call('get_logs', { file: 'a.js', line: 3, search: 'TICK' }), /^#\d+ .*tick\nLast log/)
+  assert.match(await call('get_logs', { level: 'network' }), /^None of the \d+ logs match/)
+  const last = Number(/Last log: #(\d+)/.exec(all)[1])
+  assert.match(await call('wait_for_logs', { after: last, search: 'later' }), /src\/a\.js:6  later/)
+  assert.match(await call('wait_for_logs', { search: 'never', timeout_seconds: 1 }), /^Nothing matched in 1 seconds/)
+  await child.done
+  assert.match(await call('clear_logs'), /^Cleared/)
+  assert.equal(ws.store.logs.length, 0)
+})
+
+test('MCP: both generations of the protocol, and its errors', async (t) => {
+  const ws = await workspace()
+  t.after(() => ws.close())
+  const { rpc, call } = agent(t, ws.root, ws.env)
+  const old = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 't', version: '1' } })
+  assert.equal(old.result.protocolVersion, '2025-06-18')
+  assert.equal((await rpc('tools/list')).result.resultType, undefined)
+  const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} }
+  assert.deepEqual((await rpc('server/discover', { _meta })).result.supportedVersions, ['2026-07-28'])
+  const { result } = await rpc('tools/list', { _meta })
+  assert.equal(result.resultType, 'complete')
+  assert.equal(result.tools.length, 4)
+  assert.equal((await rpc('tools/list', { _meta: { ..._meta, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } })).error.code, -32022)
+  assert.equal((await rpc('nope')).error.code, -32601)
+  assert.match(await call('get_logs', { folder: '/somewhere/else' }), /^ERROR Kunai is not running for \/somewhere\/else/)
+  assert.match(await call('get_logs', { folder: path.dirname(ws.root) }), /^(No logs yet|ERROR Several projects)/)
 })

@@ -1,4 +1,5 @@
 export * from './format'
+export * from './query'
 export * from './resolver'
 export * from './server'
 export * from './stack'

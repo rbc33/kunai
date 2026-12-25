@@ -4,8 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 process.env.KUNAI_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kunai-home-'))
-export const { inlineLog, prettyLog, inlineArgs, installRuntime, Resolver, Server, Store } = await import('../dist/test/core.mjs')
-export const { hook } = installRuntime(path.resolve(import.meta.dirname, '../dist'))
+export const { inlineLog, prettyLog, inlineArgs, installRuntime, Queries, Resolver, Server, Store } = await import('../dist/test/core.mjs')
+export const { hook, mcp } = installRuntime(path.resolve(import.meta.dirname, '../dist'))
 
 /** A folder with files, open in a pretend editor. */
 export async function workspace(files = {}, folder) {
@@ -15,7 +15,8 @@ export async function workspace(files = {}, folder) {
     fs.writeFileSync(path.join(root, name), text)
   }
   const store = new Store(new Resolver([root]))
-  const server = new Server([root], 'secret-token', true, (batch, via) => store.add(batch, via))
+  const server = new Server([root], 'secret-token', true, (batch, via) => store.add(batch, via), (tool, args) => queries.answer(tool, args))
+  const queries = new Queries(store, () => [root])
   await server.start()
   const env = { ...process.env, NODE_OPTIONS: `--require ${hook}`, BUN_OPTIONS: `--preload=${hook}` }
   const children = []

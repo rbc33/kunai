@@ -26,6 +26,23 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 
 ![An object as a graph, with the changed values marked](media/graph.png)
 
+## AI agents (MCP)
+
+Kunai has an MCP server, so an agent can see what your code really does: the logged values, the errors with their stack in your source files, and the requests. Run *Kunai: Connect an AI Agent (MCP)* and choose yours. For Claude Code it is:
+
+```sh
+claude mcp add --scope user kunai -- node ~/.kunai/mcp.cjs
+```
+
+| Tool | What it does |
+| --- | --- |
+| `get_logs` | Lists logs, errors and requests, by level, file, line or text |
+| `get_value` | A complete value, or a part of it such as `items[0].price` |
+| `wait_for_logs` | Waits for a log, to check a change right after making it |
+| `clear_logs` | Empties the list |
+
+The project has to be open in the editor. What an agent reads is sent to its AI provider, so mind what your app logs.
+
 ## Tested with
 
 Node.js 22, Bun, tsx, Express, Vite, Next.js 16 (Turbopack and webpack: server components, route handlers and client), webpack with every common `devtool`, Vitest and Jest. Other servers based on Node's `http` module should work too.
@@ -34,7 +51,7 @@ Node.js 22, Bun, tsx, Express, Vite, Next.js 16 (Turbopack and webpack: server c
 
 New terminals get a `NODE_OPTIONS=--require ~/.kunai/hook.cjs`. The hook wraps `console` in each Node program and adds a small script to the HTML pages that its HTTP servers send. The editor reads the stack of each log and follows source maps to your file.
 
-Everything stays on your machine: the extension listens on `127.0.0.1` with a token, and has no telemetry.
+Kunai sends nothing out of your machine: the extension listens on `127.0.0.1` with a token, and has no telemetry.
 
 ## Limits
 

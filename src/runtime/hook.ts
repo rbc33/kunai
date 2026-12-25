@@ -4,38 +4,18 @@ import fs from 'node:fs'
 import http from 'node:http'
 import https from 'node:https'
 import nodeModule from 'node:module'
-import os from 'node:os'
 import path from 'node:path'
-import type { Batch, RawEntry, Registration, Session } from '../protocol'
+import type { Batch, RawEntry, Session } from '../protocol'
 import { EVAL_BUNDLE, patchConsole, patchFetch, Queue, sendUncaught } from './capture'
 import { wrapHtml } from './html'
+import { contains, HOME, serversFor } from './registry'
 
-const HOME = path.join(process.env.KUNAI_HOME || os.homedir(), '.kunai')
 const PREFIX = '/__kunai/'
 const MAX_BODY = 20 * 1024 * 1024
 const PACKAGE_MANAGERS = /[\\/](npm|npx|pnpm|pnpx|yarn|corepack|bunx)(-cli)?(\.c?js)?$/
+const CODING_AGENTS = /[\\/]node_modules[\\/](@anthropic-ai|@openai|@google[\\/]gemini-cli|opencode-ai)[\\/]/
 
-function findServer(cwd: string): { id: string; registration: Registration } | undefined {
-  let best: { id: string; registration: Registration } | undefined
-  let length = -1
-  let names: string[] = []
-  try {
-    names = fs.readdirSync(path.join(HOME, 'servers'))
-  } catch {}
-  for (const name of names) {
-    if (!name.endsWith('.json')) continue
-    try {
-      const registration: Registration = JSON.parse(fs.readFileSync(path.join(HOME, 'servers', name), 'utf8'))
-      for (const folder of registration.folders) {
-        if ((cwd === folder || cwd.startsWith(folder.endsWith(path.sep) ? folder : folder + path.sep)) && folder.length > length) {
-          best = { id: name.slice(0, -5), registration }
-          length = folder.length
-        }
-      }
-    } catch {}
-  }
-  return best
-}
+const findServer = (cwd: string) => serversFor(cwd)[0]
 
 function main(): void {
   const g = globalThis as any
@@ -45,7 +25,9 @@ function main(): void {
   // The editor's own processes, when it was started from a prepared terminal.
   if (env.KUNAI_DISABLE || env.VSCODE_ESM_ENTRYPOINT || env.VSCODE_AMD_ENTRYPOINT) return
   const program = process.argv[1] || ''
-  if (PACKAGE_MANAGERS.test(program)) return
+  if (PACKAGE_MANAGERS.test(program) || CODING_AGENTS.test(program) || contains(HOME, program)) return
+  // A program compiled with Bun, such as a coding agent, reads BUN_OPTIONS too. It is not the user's project.
+  if (process.versions.bun && !/^bun(-\w+)?(\.exe)?$/i.test(path.basename(process.execPath))) return
   const cwd = process.cwd()
   const found = findServer(cwd)
   if (!found) return

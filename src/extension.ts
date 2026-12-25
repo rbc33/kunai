@@ -4,6 +4,7 @@ import * as vscode from 'vscode'
 import { pretty, prettyLog } from './format'
 import { GraphPanel, graphValue } from './graph'
 import { InlineValues } from './inline'
+import { Queries } from './query'
 import { Resolver } from './resolver'
 import { installRuntime, Server } from './server'
 import { Store } from './store'
@@ -26,7 +27,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   context.subscriptions.push(inline, tree, graph, status)
 
   // Forward slashes: a backslash is an escape in NODE_OPTIONS.
-  const hook = installRuntime(path.join(context.extensionPath, 'dist')).hook.replace(/\\/g, '/')
+  const runtime = installRuntime(path.join(context.extensionPath, 'dist'))
+  const hook = runtime.hook.replace(/\\/g, '/')
+  const queries = new Queries(store, workspaceFolders)
 
   let token = context.workspaceState.get<string>('token')
   if (!token) {
@@ -43,7 +46,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const folders = workspaceFolders()
     resolver.setRoots(folders)
     if (folders.length) {
-      const next = new Server(folders, token!, config('captureNetwork'), (batch, via) => void store.add(batch, via))
+      const next = new Server(folders, token!, config('captureNetwork'), (batch, via) => void store.add(batch, via), (tool, args) => queries.answer(tool, args))
       try {
         await next.start()
         server = next
@@ -145,6 +148,16 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const line = process.platform === 'win32' ? `$env:NODE_OPTIONS="$env:NODE_OPTIONS --require ${hook}"` : `export NODE_OPTIONS="$NODE_OPTIONS --require ${quoteOption(hook).replace(/"/g, '\\"')}"`
     return copy(line, 'Copied. Paste it in your terminal, or in ~/.zshrc to have it everywhere. It only acts in folders you have opened with Kunai.')
   })
+  command('connectAgent', async () => {
+    const server = { command: 'node', args: [runtime.mcp] }
+    const json = (value: object) => JSON.stringify(value, null, 2)
+    const picked = await vscode.window.showQuickPick([
+      { label: 'Claude Code', detail: 'A command for the terminal. Works in every project.', text: `claude mcp add --scope user kunai -- node ${quoteOption(runtime.mcp)}`, note: 'Copied. Run it once in a terminal, then start a new Claude Code session.' },
+      { label: 'VS Code (Copilot)', detail: 'The contents of .vscode/mcp.json', text: json({ servers: { kunai: { type: 'stdio', ...server } } }), note: 'Copied. Paste it in .vscode/mcp.json.' },
+      { label: 'Cursor, Cline and others', detail: 'An "mcpServers" entry for the agent\'s MCP settings', text: json({ mcpServers: { kunai: server } }), note: "Copied. Paste it in the agent's MCP settings." },
+    ], { title: 'Let an AI agent read the logs and errors of your app' })
+    if (picked) await copy(picked.text, picked.note)
+  })
   command('copyScriptTag', () => {
     if (!server) return vscode.window.showWarningMessage('Kunai needs an open folder.')
     return copy(`<script src="http://127.0.0.1:${server.port}/client.js?t=${server.token}${config('captureNetwork') ? '' : '&net=0'}"></script>`, 'Copied. Put it first in <head>, on your machine only: do not commit it.')
@@ -158,6 +171,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       { label: store.paused ? '$(debug-start) Resume capture' : '$(debug-pause) Pause capture', run: 'kunai.togglePause' },
       { label: inline.enabled ? '$(eye-closed) Hide inline values' : '$(eye) Show inline values', run: 'kunai.toggleInline' },
       { label: '$(terminal) Copy setup line for external terminals', run: 'kunai.copyShellSetup' },
+      { label: '$(hubot) Connect an AI agent (MCP)', run: 'kunai.connectAgent' },
       { label: '$(code) Copy <script> tag', run: 'kunai.copyScriptTag' },
     ]
     if (codeRunner()) items.push({ label: '$(play) Make Code Runner use the terminal', run: 'kunai.useCodeRunnerTerminal' })

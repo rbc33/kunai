@@ -20,15 +20,15 @@ function writeAtomic(file: string, data: string | Buffer): void {
  * Copies the runtime to a path that survives updates. A `--require` of a missing file would break every Node program
  * of the terminals that are still open.
  */
-export function installRuntime(dist: string): { hook: string; client: string } {
+export function installRuntime(dist: string): { hook: string; mcp: string } {
   const home = kunaiHome()
   fs.mkdirSync(path.join(home, 'servers'), { recursive: true, mode: 0o700 })
-  for (const name of ['hook.cjs', 'client.js']) {
+  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs']) {
     const data = fs.readFileSync(path.join(dist, name))
     const target = path.join(home, name)
     if (!fs.existsSync(target) || !fs.readFileSync(target).equals(data)) writeAtomic(target, data)
   }
-  return { hook: path.join(home, 'hook.cjs'), client: path.join(home, 'client.js') }
+  return { hook: path.join(home, 'hook.cjs'), mcp: path.join(home, 'mcp.cjs') }
 }
 
 function parseBatch(body: string): Batch | undefined {
@@ -57,6 +57,7 @@ export class Server {
     readonly token: string,
     private network: boolean,
     private readonly onBatch: (batch: Batch, via?: Via) => void,
+    private readonly onQuery: (tool: string, args: Record<string, unknown>) => Promise<object> = async () => ({}),
   ) {
     this.id = crypto.createHash('sha256').update(folders.join('\n')).digest('hex').slice(0, 16)
     this.file = path.join(kunaiHome(), 'servers', `${this.id}.json`)
@@ -138,7 +139,8 @@ export class Server {
     if (req.method === 'GET' && url.pathname === '/client.js' && fromPage) {
       return reply(200, { ...cors, 'content-type': 'text/javascript; charset=utf-8' }, fs.readFileSync(path.join(kunaiHome(), 'client.js'), 'utf8'))
     }
-    const accepted = (url.pathname === '/batch' && this.authorized(req.headers['x-kunai-token'])) || (url.pathname === '/log' && fromPage)
+    const query = url.pathname === '/query'
+    const accepted = ((url.pathname === '/batch' || query) && this.authorized(req.headers['x-kunai-token'])) || (url.pathname === '/log' && fromPage)
     if (req.method !== 'POST' || !accepted) {
       req.resume()
       return reply(403)
@@ -151,6 +153,16 @@ export class Server {
     })
     req.on('error', () => {})
     req.on('end', () => {
+      if (query) {
+        const send = (answer: object) => reply(200, { 'content-type': 'application/json' }, JSON.stringify(answer))
+        let asked: { tool?: string; args?: Record<string, unknown> } = {}
+        try {
+          asked = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+        } catch {}
+        if (asked.tool === 'ping') return send({ text: 'ok' })
+        this.onQuery(String(asked.tool), asked.args ?? {}).then(send, (e) => send({ text: String(e), isError: true }))
+        return
+      }
       reply(204, cors)
       const batch = size <= MAX_BODY ? parseBatch(Buffer.concat(chunks).toString('utf8')) : undefined
       if (!batch) return
