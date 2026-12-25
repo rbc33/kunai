@@ -1,6 +1,6 @@
 import { applyFormat } from './format'
 import type { Batch, Level, Session, Value, Via } from './protocol'
-import type { Location, Resolver } from './resolver'
+import type { Location, Resolver, Step } from './resolver'
 import { parseStack } from './stack'
 
 export interface Log {
@@ -12,6 +12,8 @@ export interface Log {
   /** Where it was logged, or thrown. Moves when the file is edited. */
   at?: Location
   session: Session
+  /** console.trace: the calls that led here. */
+  trail?: Step[]
 }
 
 function isAlive(pid: number): boolean {
@@ -73,7 +75,8 @@ export class Store {
         // Without a line in the workspace, a program's log belongs to a tool. A page's log is still worth listing,
         // unless it is chatter of the dev server or of a library.
         if (!at && (session.kind === 'node' || (entry.level === 'log' && !parseStack(entry.stack).length))) continue
-        added.push({ id: this.nextId++, level: entry.level, method: entry.method, args, time: entry.time, at, session })
+        const trail = entry.method === 'trace' ? await this.resolver.trail(entry.stack, origin) : undefined
+        added.push({ id: this.nextId++, level: entry.level, method: entry.method, args, time: entry.time, at, session, trail })
         // console.error(error): also mark the line that threw.
         const error = entry.method === 'uncaught' ? undefined : args.find((a) => a.t === 'error')
         if (error?.t === 'error') {

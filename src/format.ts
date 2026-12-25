@@ -1,4 +1,6 @@
+import path from 'node:path'
 import type { Value } from './protocol'
+import type { Step } from './resolver'
 
 const IDENTIFIER = /^[\p{L}_$][\p{L}\p{N}_$]*$/u
 const key = (k: string) => (IDENTIFIER.test(k) ? k : JSON.stringify(k))
@@ -117,4 +119,25 @@ export function children(value: Value): [string, Value][] {
   else if (value.t === 'map') items = value.p.map(([k, v]) => [inline(k, 60, true), v])
   const more = 'x' in value && value.t !== 'string' ? value.x : undefined
   return more ? [...items, ['…', { t: 'text', v: `${more} more` }]] : items
+}
+
+interface Loggable {
+  method: string
+  args: Value[]
+  trail?: Step[]
+}
+
+export const place = ({ at }: Step): string => `${path.basename(at.file)}:${at.line + 1}`
+
+/** A log on one line. A trace goes on with its callers. */
+export function inlineLog(log: Loggable, max: number): string {
+  if (log.method !== 'trace') return inlineArgs(log.args, max)
+  const callers = (log.trail ?? []).slice(1).map((s) => ` ← ${s.name === '(anonymous)' ? '' : s.name + ' '}${place(s)}`)
+  const line = (inlineArgs(log.args, max) || 'Trace') + callers.join('')
+  return line.length > max ? line.slice(0, max - 1) + '…' : line
+}
+
+export function prettyLog(log: Loggable): string {
+  const steps = (log.trail ?? []).map((s) => `\n    at ${s.name} (${place(s)})`)
+  return (prettyArgs(log.args) || (log.method === 'trace' ? 'Trace' : '')) + steps.join('')
 }

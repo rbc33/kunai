@@ -12,13 +12,14 @@
 There is nothing to configure, and nothing in your project or its `node_modules` is changed.
 
 - **External terminal (Ghostty, iTerm…)**: run *Kunai: Copy Setup Line for External Terminals* and paste the line, or add it to `~/.zshrc`. It only acts inside folders that you have opened with Kunai.
+- **Code Runner**: its programs are only seen in a terminal. Kunai offers to turn on `code-runner.runInTerminal`.
 - **PHP, WordPress, Python or static servers**: run *Kunai: Copy \<script> Tag* and put it first in `<head>`, on your machine only.
 
 ## What it shows
 
 - `console.log`, `info`, `debug`, `warn`, `error`, `table`, `dir`, `trace`, `assert`, `count`, `time` and `group`, with `%s`-style formats
 - Uncaught errors and rejected promises, on the line that threw
-- `fetch` and `XMLHttpRequest`: status, time and JSON body
+- `fetch` and `XMLHttpRequest`: status, time, and the bodies sent and received
 - The full value, and the previous ones, when you hover over it
 - A panel with every log as a tree, with filter, pause and copy
 

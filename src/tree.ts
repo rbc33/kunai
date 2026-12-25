@@ -1,10 +1,11 @@
 import path from 'node:path'
 import * as vscode from 'vscode'
-import { children, inline, inlineArgs, prettyArgs } from './format'
+import { children, inline, inlineLog, place, prettyLog } from './format'
 import type { Value } from './protocol'
+import type { Step } from './resolver'
 import type { Log, Store } from './store'
 
-export type Node = { log: Log; times: number } | { name: string; value: Value; parent: string }
+export type Node = { log: Log; times: number } | { name: string; value: Value; parent: string } | { step: Step; id: string }
 
 const ICONS = { log: 'circle-small-filled', warn: 'warning', error: 'error', network: 'globe' }
 
@@ -43,6 +44,8 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
 
   getChildren(node?: Node): Node[] {
     if (!node) return this.roots()
+    if ('step' in node) return []
+    if ('log' in node && node.log.trail) return node.log.trail.map((step, i) => ({ step, id: `${node.log.id}/step${i}` }))
     const parent = 'log' in node ? String(node.log.id) : `${node.parent}/${node.name}`
     if ('value' in node) return children(node.value).map(([name, value]) => ({ name, value, parent }))
     const { args } = node.log
@@ -53,7 +56,7 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
   private roots(): Node[] {
     const nodes: { log: Log; times: number; key: string }[] = []
     for (const log of this.store.logs) {
-      const text = inlineArgs(log.args, 300)
+      const text = inlineLog(log, 300)
       if (this.filterText && !`${log.level} ${text} ${log.at?.file ?? ''}`.toLowerCase().includes(this.filterText)) continue
       const key = `${log.level}|${log.at?.file}:${log.at?.line}|${text}`
       const last = nodes[nodes.length - 1]
@@ -64,6 +67,16 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
   }
 
   getTreeItem(node: Node): vscode.TreeItem {
+    if ('step' in node) {
+      const { name, at } = node.step
+      const item = new vscode.TreeItem(name)
+      item.id = node.id
+      item.description = place(node.step)
+      const uri = vscode.Uri.file(at.file)
+      const position = new vscode.Position(at.line, 0)
+      item.command = { command: 'vscode.open', title: 'Go to Source', arguments: [uri, { selection: new vscode.Range(position, position), preserveFocus: true }] }
+      return item
+    }
     if ('value' in node) {
       const item = new vscode.TreeItem(`${node.name}: ${inline(node.value, 200, true)}`, children(node.value).length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
       item.id = `${node.parent}/${node.name}`
@@ -71,14 +84,14 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
       return item
     }
     const { log, times } = node
-    const expandable = this.getChildren(node).some((c) => 'value' in c) && (log.args.length > 1 ? log.args.some((a) => children(a).length) : true)
-    const item = new vscode.TreeItem(inlineArgs(log.args, 300) || "''", expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
+    const expandable = !!log.trail?.length || (this.getChildren(node).some((c) => 'value' in c) && (log.args.length > 1 ? log.args.some((a) => children(a).length) : true))
+    const item = new vscode.TreeItem(inlineLog(log, 300) || "''", expandable ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None)
     item.id = String(log.id)
     item.contextValue = 'log'
     item.iconPath = new vscode.ThemeIcon(ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
     const where = log.at ? `${path.basename(log.at.file)}:${log.at.line + 1}` : log.session.name
     item.description = [times > 1 ? `×${times}` : '', where, new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')
-    item.tooltip = prettyArgs(log.args).slice(0, 3000)
+    item.tooltip = prettyLog(log).slice(0, 3000)
     if (log.at) item.command = { command: 'kunai.openLocation', title: 'Go to Source', arguments: [log.id] }
     return item
   }

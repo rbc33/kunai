@@ -14,6 +14,12 @@ export interface Location {
   column: number
 }
 
+/** One step of a call stack in the user's code. */
+export interface Step {
+  name: string
+  at: Location
+}
+
 export interface Origin {
   session: Session
   via?: Via
@@ -143,6 +149,16 @@ export class Resolver {
       } catch {}
     }
     return undefined
+  }
+
+  /** Every call in the workspace, innermost first. */
+  async trail(stack: string, origin: Origin): Promise<Step[]> {
+    const steps: Step[] = []
+    for (const frame of parseStack(stack)) {
+      const at = await this.resolveFrame(frame, origin).catch(() => undefined)
+      if (at && at !== 'unknown') steps.push({ name: frame.name ?? '(anonymous)', at })
+    }
+    return steps
   }
 
   /** "unknown": user code for sure, but not where. An outer frame would be a wrong answer. */

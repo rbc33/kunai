@@ -1,4 +1,6 @@
 export interface Frame {
+  /** The function, if it has a name. */
+  name?: string
   /** File path or URL. */
   url: string
   line: number
@@ -23,7 +25,7 @@ export function parseStack(stack: string): Frame[] {
     // Not a stack line but a message that ends like one.
     if (!v8 && !/^(\/|[a-z][\w-]*:)/i.test(match[0])) continue
     if (SKIP.test(match[0])) continue
-    frames.push({ url: match[0], line: Number(match[1]), column: Number(match[2]) })
+    frames.push({ name: (v8?.[1]?.includes('<anonymous>') ? '' : v8?.[1]) || (gecko && line.includes('@') ? line.trim().split('@')[0] : '') || undefined, url: match[0], line: Number(match[1]), column: Number(match[2]) })
   }
   return frames
 }

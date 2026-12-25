@@ -2,7 +2,7 @@
   "name": "kunai",
   "displayName": "Kunai — inline console.log",
   "description": "Free and open source: console.log values, runtime errors and network requests next to the line that produced them. Node.js, browsers and any dev server, zero config.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "rbc33",
   "license": "MIT",
   "repository": {
@@ -77,6 +77,11 @@
       {
         "command": "kunai.copyScriptTag",
         "title": "Copy <script> Tag (PHP, static or non-Node servers)",
+        "category": "Kunai"
+      },
+      {
+        "command": "kunai.useCodeRunnerTerminal",
+        "title": "Make Code Runner Use the Terminal",
         "category": "Kunai"
       },
       {

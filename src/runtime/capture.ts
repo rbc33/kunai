@@ -109,11 +109,31 @@ function parseBody(body: string): Value {
   }
 }
 
-export function networkEntry(method: string, stack: string, started: number, verb: string, url: string, status: number, statusText: string, body?: Value): RawEntry {
+/** The body of a request, without consuming it. */
+function sentBody(body: unknown): Value | undefined {
+  try {
+    if (body === undefined || body === null) return undefined
+    if (typeof body === 'string') return body.length <= MAX_BODY ? parseBody(body) : text(`${body.length} characters`)
+    const form = typeof FormData !== 'undefined' && body instanceof FormData
+    if (form || (typeof URLSearchParams !== 'undefined' && body instanceof URLSearchParams)) {
+      const p: [string, Value][] = []
+      ;(body as FormData).forEach((v: any, k: string) => p.push([k, typeof v === 'string' ? serialize(v) : text(`File ${v.name} (${v.size} bytes)`)]))
+      return { t: 'object', c: 'Object', p }
+    }
+    if (typeof Blob !== 'undefined' && body instanceof Blob) return text(`Blob (${body.size} bytes)`)
+    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return text(`${body.byteLength} bytes`)
+    return text(Object.prototype.toString.call(body).slice(8, -1))
+  } catch {
+    return undefined
+  }
+}
+
+export function networkEntry(method: string, stack: string, started: number, verb: string, url: string, status: number, statusText: string, body?: Value, sent?: Value): RawEntry {
   const ms = Math.round(now() - started)
   const ok = status > 0 && status < 400
   const args = [text(`${verb} ${url} → ${status || 'failed'}${ok || !statusText ? '' : ' ' + statusText} · ${ms} ms`)]
-  if (body) args.push(body)
+  if (sent) args.push({ t: 'object', c: 'Object', p: body ? [['sent', sent], ['received', body]] : [['sent', sent]] })
+  else if (body) args.push(body)
   return { level: ok ? 'network' : 'error', method, args, stack, time: Date.now() }
 }
 
@@ -129,12 +149,13 @@ export function patchFetch(scope: any, send: Send, ignore: (url: string) => bool
     } catch {}
     if (ignore(url)) return original.apply(this, arguments as any)
     const stack = captureStack()
+    const sent = sentBody(init && init.body)
     const started = now()
     const result: Promise<Response> = original.apply(this, arguments as any)
     // A side branch: the caller gets the original promise, so rejections and timing do not change.
     result.then(
       (res) => {
-        const report = (body?: Value) => send(networkEntry('fetch', stack, started, verb, url, res.status, res.statusText, body))
+        const report = (body?: Value) => send(networkEntry('fetch', stack, started, verb, url, res.status, res.statusText, body, sent))
         try {
           const type = res.headers.get('content-type') || ''
           const size = Number(res.headers.get('content-length') || 0)
@@ -145,7 +166,7 @@ export function patchFetch(scope: any, send: Send, ignore: (url: string) => bool
           report()
         }
       },
-      (error) => send(networkEntry('fetch', stack, started, verb, url, 0, '', serialize(error))),
+      (error) => send(networkEntry('fetch', stack, started, verb, url, 0, '', serialize(error), sent)),
     )
     return result
   }
@@ -165,11 +186,12 @@ export function patchXhr(scope: any, send: Send): void {
     calls.set(this, { verb: String(verb).toUpperCase(), url: String(url) })
     return open.apply(this, arguments as any)
   }
-  X.prototype.send = function () {
+  X.prototype.send = function (data?: unknown) {
     const xhr = this as XMLHttpRequest
     const call = calls.get(xhr)
     if (call) {
       const stack = captureStack()
+      const sent = sentBody(data)
       const started = now()
       xhr.addEventListener('loadend', () => {
         let body: Value | undefined
@@ -177,7 +199,7 @@ export function patchXhr(scope: any, send: Send): void {
           if (xhr.responseType === 'json') body = serialize(xhr.response)
           else if ((!xhr.responseType || xhr.responseType === 'text') && /\bjson\b/.test(xhr.getResponseHeader('content-type') || '') && xhr.responseText.length <= MAX_BODY) body = parseBody(xhr.responseText)
         } catch {}
-        send(networkEntry('xhr', stack, started, call.verb, call.url, xhr.status, xhr.statusText, body))
+        send(networkEntry('xhr', stack, started, call.verb, call.url, xhr.status, xhr.statusText, body, sent))
       })
     }
     return sendRequest.apply(this, arguments as any)

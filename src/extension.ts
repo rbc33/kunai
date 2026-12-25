@@ -1,7 +1,7 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import * as vscode from 'vscode'
-import { pretty, prettyArgs } from './format'
+import { pretty, prettyLog } from './format'
 import { InlineValues } from './inline'
 import { Resolver } from './resolver'
 import { installRuntime, Server } from './server'
@@ -76,6 +76,24 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     inline.schedule()
   }
 
+  // Code Runner starts programs in its output channel, where they do not get the terminal's environment.
+  const codeRunner = () => {
+    if (!vscode.extensions.getExtension('formulahendry.code-runner')) return undefined
+    const settings = vscode.workspace.getConfiguration('code-runner')
+    return settings.get<boolean>('runInTerminal') ? undefined : settings
+  }
+  let offered = false
+  async function offerCodeRunner(): Promise<void> {
+    const language = vscode.window.activeTextEditor?.document.languageId ?? ''
+    if (offered || !/^(java|type)script/.test(language) || context.globalState.get('codeRunner.dismissed') || !codeRunner()) return
+    offered = true
+    const yes = 'Run in Terminal'
+    const never = "Don't Ask Again"
+    const answer = await vscode.window.showInformationMessage("Kunai cannot see programs that Code Runner starts in the Output panel. Let Code Runner use the terminal instead?", yes, never)
+    if (answer === yes) await vscode.commands.executeCommand('kunai.useCodeRunnerTerminal')
+    if (answer === never) await context.globalState.update('codeRunner.dismissed', true)
+  }
+
   const copy = async (text: string, message: string) => {
     await vscode.env.clipboard.writeText(text)
     void vscode.window.showInformationMessage(message)
@@ -98,7 +116,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   })
   command('copyValue', async (target: number | Node) => {
     const log = typeof target === 'number' ? find(target) : target && 'log' in target ? target.log : undefined
-    const text = log ? prettyArgs(log.args) : target && typeof target === 'object' && 'value' in target ? pretty(target.value) : undefined
+    const text = log ? prettyLog(log) : target && typeof target === 'object' && 'value' in target ? pretty(target.value) : undefined
     if (text === undefined) return
     await vscode.env.clipboard.writeText(text)
     vscode.window.setStatusBarMessage('Kunai: value copied', 2000)
@@ -117,6 +135,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     if (!server) return vscode.window.showWarningMessage('Kunai needs an open folder.')
     return copy(`<script src="http://127.0.0.1:${server.port}/client.js?t=${server.token}${config('captureNetwork') ? '' : '&net=0'}"></script>`, 'Copied. Put it first in <head>, on your machine only: do not commit it.')
   })
+  command('useCodeRunnerTerminal', () => codeRunner()?.update('runInTerminal', true, vscode.ConfigurationTarget.Global))
   command('showMenu', async () => {
     const items: (vscode.QuickPickItem & { run?: string })[] = [
       { label: '$(list-unordered) Show logs', run: 'kunai.logs.focus' },
@@ -127,11 +146,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       { label: '$(terminal) Copy setup line for external terminals', run: 'kunai.copyShellSetup' },
       { label: '$(code) Copy <script> tag', run: 'kunai.copyScriptTag' },
     ]
+    if (codeRunner()) items.push({ label: '$(play) Make Code Runner use the terminal', run: 'kunai.useCodeRunnerTerminal' })
     const picked = await vscode.window.showQuickPick(items, { title: failure ? `Kunai could not start: ${failure}` : 'Kunai' })
     if (picked?.run) await vscode.commands.executeCommand(picked.run)
   })
 
   context.subscriptions.push(
+    vscode.window.onDidChangeActiveTextEditor(() => void offerCodeRunner()),
     vscode.workspace.onDidChangeWorkspaceFolders(() => void restart()),
     vscode.workspace.onDidChangeConfiguration((e) => {
       if (!e.affectsConfiguration('kunai')) return
@@ -150,6 +171,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
   applyConfig()
   await restart()
+  void offerCodeRunner()
 }
 
 export function deactivate(): void {}

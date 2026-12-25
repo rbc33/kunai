@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { test } from 'node:test'
-import { sleep, until, workspace } from './helpers.mjs'
+import { inlineLog, prettyLog, sleep, until, workspace } from './helpers.mjs'
 
 const get = (port, url, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -163,4 +163,30 @@ test('lines follow edits', async (t) => {
   ws.store.edit(file, 3, false, 0, 1) // Enter at the end of the line
   assert.deepEqual(ws.lines(), ['e.js:4 log 2'])
   await sleep(0)
+})
+
+test('console.trace shows its callers', async (t) => {
+  const ws = await workspace({ 'tr.js': "function inner() {\n  console.trace('here')\n}\nfunction outer() {\n  inner()\n}\nouter()\n" })
+  t.after(() => ws.close())
+  await ws.run('node', ['tr.js'])
+  const [log] = ws.store.logs
+  assert.equal(inlineLog(log, 200), 'here ← outer tr.js:5 ← tr.js:7')
+  assert.match(prettyLog(log), /^here\n    at inner \(tr\.js:2\)\n    at outer \(tr\.js:5\)\n/)
+})
+
+test('fetch shows what was sent, and still sends it', async (t) => {
+  const api = http.createServer((q, r) => { let b = ''; q.on('data', (d) => (b += d)).on('end', () => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ got: b.length })) }) }).listen(0)
+  t.after(() => api.close())
+  const ws = await workspace({ 'p.mjs': `const u = 'http://localhost:${api.address().port}/'
+await fetch(u, { method: 'POST', body: JSON.stringify({ a: 1 }) })
+const f = new FormData(); f.set('name', 'Ana'); f.set('pic', new File(['abc'], 'x.png'))
+await fetch(u, { method: 'POST', body: f })
+await fetch(u, { method: 'PUT', body: new URLSearchParams({ q: 'z' }) })
+` })
+  t.after(() => ws.close())
+  await ws.run('node', ['p.mjs'])
+  const lines = ws.lines()
+  assert.match(lines[0], /^p\.mjs:2 network POST .* \{sent: \{a: 1\}, received: \{got: 7\}\}$/)
+  assert.match(lines[1], /sent: \{name: 'Ana', pic: File x\.png \(3 bytes\)\}, received/)
+  assert.match(lines[2], /^p\.mjs:5 .*sent: \{q: 'z'\}, received: \{got: 3\}/)
 })

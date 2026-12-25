@@ -1,5 +1,5 @@
 import * as vscode from 'vscode'
-import { inlineArgs, prettyArgs } from './format'
+import { inlineLog, prettyLog } from './format'
 import type { Level } from './protocol'
 import type { Log, Store } from './store'
 
@@ -56,7 +56,7 @@ export class InlineValues implements vscode.Disposable {
         const count = own.length || logs.length
         const times = count > 1 ? `  ×${count}` : ''
         const mark = last.method === 'uncaught' || last.method === 'thrown' ? '✖ ' : ''
-        const value = inlineArgs(last.args, this.maxLength) || "''"
+        const value = inlineLog(last, this.maxLength) || "''"
         options.get(last.level)?.push({
           range: new vscode.Range(end, end),
           hoverMessage: this.hover(logs),
@@ -73,7 +73,7 @@ export class InlineValues implements vscode.Disposable {
     md.isTrusted = { enabledCommands: ['kunai.copyValue'] }
     const shown = logs.slice(-5).reverse()
     for (const log of shown) {
-      const body = prettyArgs(log.args)
+      const body = prettyLog(log)
       md.appendMarkdown(`${new Date(log.time).toLocaleTimeString()} · [Copy](command:kunai.copyValue?${encodeURIComponent(JSON.stringify([log.id]))} "Copy value")\n`)
       md.appendCodeblock(body.length > 4000 ? body.slice(0, 4000) + '\n…' : body, log.level === 'error' ? 'text' : 'javascript')
     }
