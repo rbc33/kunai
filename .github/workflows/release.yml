@@ -1,0 +1,74 @@
+# Publishes the extension when a GitHub release is published: gh release create v1.2.3
+# No tokens are stored. Both stores trust this file by its name, so renaming it means registering it again.
+name: Release
+
+on:
+  release:
+    types: [published]
+  # To try again after a failure: pick the tag of the release in "Use workflow from".
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: The tag has to be the version of package.json
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="v$(node -p 'require("./package.json").version')"
+          if [ "$TAG" != "$version" ]; then
+            echo "::error::This runs on $TAG, but package.json is $version"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npm run package
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vsix
+          path: kunai.vsix
+          if-no-files-found: error
+
+  # Two jobs, so that a problem in one store does not stop the other.
+  marketplace:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+      - run: npx --yes @vscode/vsce@4.1.1 publish --oidc --skip-duplicate --packagePath kunai.vsix
+
+  open-vsx:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: vsix
+      - run: npx --yes ovsx@1.5.0 publish kunai.vsix --trusted-publishing --skip-duplicate
