@@ -26,11 +26,22 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 
 ![An object as a graph, with the changed values marked](media/graph.png)
 
+## Map, watches and comparing
+
+![Timepoints in the editor, and the Map with a watched line](media/map.png)
+
+- **Map**, next to the logs: every line that logged, by file, with its last value and how it changed (`14 → 23.5 → 29.5`). Open a line for its history.
+- **Watch** (in the hover or the Map) keeps a line on top, also after you restart the editor.
+- **Compare** opens two values side by side, one property per line. From the hover it compares with the value before. In the panel, pick another log, or select two where the editor allows it.
+- *Kunai: Change How Times Are Shown*: the clock, or the time since the previous or the first log.
+
 ## Logpoints and coverage
 
 ![Logpoints in two functions, and the coverage in the margin](media/logpoints.png)
 
 **Logpoints.** Put a breakpoint (F9, or `Cmd+Alt+L` / `Ctrl+Alt+L`) on a line and its value appears next to it, without pausing and without a `console.log`. On the first line of a function or a class, you see its arguments and every line inside. A breakpoint's log message (`user {user.name}`) and condition work as usual.
+
+**Timepoints and tracepoints.** *Kunai: Toggle Timepoint* on two or more lines shows the time from one to the next. *Kunai: Toggle Tracepoint* shows who called the line. They are breakpoints with the log message `$time` or `$trace`.
 
 **Coverage.** Run *Kunai: Toggle Coverage*. Green lines have run, red ones have not, and half-filled ones ran partly.
 

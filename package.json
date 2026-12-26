@@ -2,7 +2,7 @@
   "name": "kunai",
   "displayName": "Kunai — inline console.log",
   "description": "Free and open source: console.log values, runtime errors and network requests next to the line that produced them. Node.js, browsers and any dev server, zero config.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "publisher": "rbc33",
   "license": "MIT",
   "repository": {
@@ -81,6 +81,41 @@
         "icon": "$(debug-breakpoint-log)"
       },
       {
+        "command": "kunai.toggleTimepoint",
+        "title": "Toggle Timepoint (time between lines)",
+        "category": "Kunai",
+        "icon": "$(watch)"
+      },
+      {
+        "command": "kunai.toggleTracepoint",
+        "title": "Toggle Tracepoint (who called this line)",
+        "category": "Kunai"
+      },
+      {
+        "command": "kunai.watch",
+        "title": "Watch Line",
+        "category": "Kunai",
+        "icon": "$(pin)"
+      },
+      {
+        "command": "kunai.unwatch",
+        "title": "Stop Watching",
+        "category": "Kunai",
+        "icon": "$(pinned)"
+      },
+      {
+        "command": "kunai.compare",
+        "title": "Compare with…",
+        "category": "Kunai",
+        "icon": "$(diff)"
+      },
+      {
+        "command": "kunai.timeFormat",
+        "title": "Change How Times Are Shown",
+        "category": "Kunai",
+        "icon": "$(history)"
+      },
+      {
         "command": "kunai.toggleCoverage",
         "title": "Toggle Coverage",
         "category": "Kunai",
@@ -148,6 +183,12 @@
           "name": "Logs",
           "icon": "media/kunai.svg",
           "contextualTitle": "Kunai"
+        },
+        {
+          "id": "kunai.map",
+          "name": "Map",
+          "icon": "media/kunai.svg",
+          "contextualTitle": "Kunai Map"
         }
       ]
     },
@@ -155,6 +196,10 @@
       {
         "view": "kunai.logs",
         "contents": "No logs yet. Open a new terminal here and run your app as usual (npm run dev, node app.js…).\n[Use an external terminal](command:kunai.copyShellSetup)\n[Use a <script> tag](command:kunai.copyScriptTag)"
+      },
+      {
+        "view": "kunai.map",
+        "contents": "Every line that logs appears here, with its last value and how it changed."
       }
     ],
     "menus": {
@@ -183,6 +228,11 @@
           "command": "kunai.clear",
           "when": "view == kunai.logs",
           "group": "navigation@4"
+        },
+        {
+          "command": "kunai.timeFormat",
+          "when": "view == kunai.logs",
+          "group": "time@1"
         }
       ],
       "view/item/context": [
@@ -192,9 +242,44 @@
           "group": "inline@1"
         },
         {
-          "command": "kunai.copyValue",
-          "when": "view == kunai.logs",
+          "command": "kunai.showGraph",
+          "when": "view == kunai.map && viewItem =~ /graph$/",
+          "group": "inline@1"
+        },
+        {
+          "command": "kunai.compare",
+          "when": "view == kunai.logs && viewItem =~ /^log/",
           "group": "inline@2"
+        },
+        {
+          "command": "kunai.compare",
+          "when": "view == kunai.map && viewItem =~ /^log/",
+          "group": "inline@2"
+        },
+        {
+          "command": "kunai.copyValue",
+          "when": "view == kunai.logs && viewItem =~ /^(log|value)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "kunai.copyValue",
+          "when": "view == kunai.map && viewItem =~ /^(log|value)/",
+          "group": "inline@3"
+        },
+        {
+          "command": "kunai.watch",
+          "when": "view == kunai.map && viewItem == place",
+          "group": "inline@1"
+        },
+        {
+          "command": "kunai.unwatch",
+          "when": "view == kunai.map && viewItem == place-watched",
+          "group": "inline@1"
+        },
+        {
+          "command": "kunai.watch",
+          "when": "view == kunai.logs && viewItem =~ /^log/",
+          "group": "1_watch@1"
         }
       ],
       "commandPalette": [
@@ -204,6 +289,10 @@
         },
         {
           "command": "kunai.openLocation",
+          "when": "false"
+        },
+        {
+          "command": "kunai.unwatch",
           "when": "false"
         }
       ]
@@ -296,6 +385,21 @@
           "type": "boolean",
           "default": false,
           "description": "Mark the lines that have run. Programs run somewhat slower while this is on."
+        },
+        "kunai.timeFormat": {
+          "type": "string",
+          "enum": [
+            "clock",
+            "previous",
+            "start"
+          ],
+          "enumDescriptions": [
+            "The time of day.",
+            "The time since the previous log of the list.",
+            "The time since the first log of the list."
+          ],
+          "default": "clock",
+          "description": "How the panel shows the time of each log."
         }
       }
     }

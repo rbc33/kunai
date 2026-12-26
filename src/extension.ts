@@ -3,13 +3,15 @@ import path from 'node:path'
 import * as vscode from 'vscode'
 import { pretty, prettyLog } from './format'
 import { GraphPanel, graphValue } from './graph'
+import { Compare } from './compare'
 import { InlineValues } from './inline'
+import { LogMap, type MapNode } from './map'
 import { Points, toggleLogpoint } from './points'
 import { Queries } from './query'
 import { Resolver } from './resolver'
 import { installRuntime, Server } from './server'
-import { Store } from './store'
-import { LogTree, type Node } from './tree'
+import { Store, type Log } from './store'
+import { LogTree, type Node, type TimeFormat } from './tree'
 
 const config = <T>(name: string): T => vscode.workspace.getConfiguration('kunai').get<T>(name) as T
 const workspaceFolders = () => (vscode.workspace.workspaceFolders ?? []).filter((f) => f.uri.scheme === 'file').map((f) => f.uri.fsPath)
@@ -26,7 +28,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   status.name = 'Kunai'
   status.command = 'kunai.showMenu'
   const points = new Points(store, vscode.Uri.joinPath(context.extensionUri, 'media'), (control) => server?.configure(config('captureNetwork'), control))
-  context.subscriptions.push(inline, tree, graph, points, status)
+  const map = new LogMap(store, tree, context.workspaceState)
+  const compare = new Compare(store)
+  context.subscriptions.push(inline, tree, map, compare, graph, points, status)
 
   // Forward slashes: a backslash is an escape in NODE_OPTIONS.
   const runtime = installRuntime(path.join(context.extensionPath, 'dist'))
@@ -76,6 +80,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     inline.maxLength = config('inline.maxLength')
     store.preserve = config('preserveLogs')
     store.max = config('maxLogs')
+    tree.timeFormat = config<TimeFormat>('timeFormat')
+    tree.refresh()
     points.enabled = config('logpoints.enabled')
     points.coverage = config('coverage.enabled')
     points.update()
@@ -113,6 +119,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   }
   const command = (name: string, run: (...args: any[]) => unknown) => context.subscriptions.push(vscode.commands.registerCommand(`kunai.${name}`, run))
   const find = (id: unknown) => store.logs.find((log) => log.id === id)
+  type Target = number | Node | MapNode | undefined
+  /** What a command was called on: the number of a log, or a row of one of the trees. */
+  const node = (target: Target): Node | undefined => (target && typeof target === 'object' ? ('inner' in target ? target.inner : 'log' in target || 'value' in target ? target : undefined) : undefined)
+  const logOf = (target: Target): Log | undefined => {
+    if (typeof target === 'number') return find(target)
+    if (target && typeof target === 'object' && 'place' in target) return lastAt(target.place)
+    const inner = node(target)
+    return inner && 'log' in inner ? inner.log : undefined
+  }
+  const lastAt = ({ file, line }: { file: string; line: number }) => store.logs.filter((l) => l.at?.file === file && l.at.line === line).pop()
+  const cursor = () => {
+    const editor = vscode.window.activeTextEditor
+    return editor?.document.uri.scheme === 'file' ? { file: editor.document.uri.fsPath, line: editor.selection.active.line } : undefined
+  }
 
   command('clear', () => store.clear())
   command('toggleInline', async () => {
@@ -127,16 +147,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const text = await vscode.window.showInputBox({ title: 'Filter logs', value: tree.filter, placeHolder: 'Text, file name or level (error, warn, network). Empty shows everything.' })
     if (text !== undefined) tree.filter = text
   })
-  command('copyValue', async (target: number | Node) => {
-    const log = typeof target === 'number' ? find(target) : target && 'log' in target ? target.log : undefined
-    const text = log ? prettyLog(log) : target && typeof target === 'object' && 'value' in target ? pretty(target.value) : undefined
+  command('copyValue', async (target: Target) => {
+    const log = logOf(target)
+    const inner = node(target)
+    const text = log ? prettyLog(log) : inner && 'value' in inner ? pretty(inner.value) : undefined
     if (text === undefined) return
     await vscode.env.clipboard.writeText(text)
     vscode.window.setStatusBarMessage('Kunai: value copied', 2000)
   })
-  command('showGraph', (target?: number | Node) => {
-    if (target && typeof target === 'object' && 'value' in target) return graph.showValue(target.name, target.value)
-    let log = typeof target === 'number' ? find(target) : target && 'log' in target ? target.log : undefined
+  command('showGraph', (target?: Target) => {
+    const inner = node(target)
+    if (inner && 'value' in inner) return graph.showValue(inner.name, inner.value)
+    let log = logOf(target)
     if (target === undefined) {
       // From the palette: the last value of the current line.
       const editor = vscode.window.activeTextEditor
@@ -145,6 +167,32 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (!log) return void vscode.window.showInformationMessage('Kunai: put the cursor on a line with a logged value.')
     }
     if (log) graph.showLog(log)
+  })
+  command('compare', async (target?: Target, selected?: Target[]) => {
+    const both = (selected ?? []).map(logOf).filter((l): l is Log => !!l)
+    if (both.length === 2) return compare.show(both[0], both[1])
+    const here = cursor()
+    const log = target === undefined ? here && lastAt(here) : logOf(target)
+    if (!log) return void vscode.window.showInformationMessage('Kunai: put the cursor on a line with a logged value.')
+    // From the hover, straight to the value before.
+    const before = typeof target === 'number' ? compare.before(log)[0] : undefined
+    return before ? compare.show(before, log) : compare.pick(log)
+  })
+  command('watch', (target?: Target) => {
+    const place = target === undefined ? cursor() : typeof target === 'object' && 'place' in target ? target.place : logOf(target)?.at
+    if (!place) return
+    const on = map.toggleWatch(place)
+    vscode.window.setStatusBarMessage(`Kunai: ${on ? 'watching' : 'no longer watching'} line ${place.line + 1}`, 3000)
+  })
+  command('unwatch', (target?: Target) => vscode.commands.executeCommand('kunai.watch', target))
+  command('timeFormat', async () => {
+    const items: (vscode.QuickPickItem & { value: TimeFormat })[] = [
+      { label: 'Clock', description: '21:04:05', value: 'clock' },
+      { label: 'Since the previous log', description: '+12 ms', value: 'previous' },
+      { label: 'Since the first log', description: '+3.40 s', value: 'start' },
+    ]
+    const picked = await vscode.window.showQuickPick(items, { title: 'Show the time of each log as' })
+    if (picked) await vscode.workspace.getConfiguration('kunai').update('timeFormat', picked.value, vscode.ConfigurationTarget.Global)
   })
   command('openLocation', async (id: number) => {
     const at = find(id)?.at
@@ -166,7 +214,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ], { title: 'Let an AI agent read the logs and errors of your app' })
     if (picked) await copy(picked.text, picked.note)
   })
-  command('toggleLogpoint', toggleLogpoint)
+  command('toggleLogpoint', () => toggleLogpoint())
+  command('toggleTimepoint', () => toggleLogpoint('$time'))
+  command('toggleTracepoint', () => toggleLogpoint('$trace'))
   command('toggleCoverage', async () => {
     const on = !points.coverage
     await vscode.workspace.getConfiguration('kunai').update('coverage.enabled', on, vscode.ConfigurationTarget.Global)
@@ -185,6 +235,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       { label: store.paused ? '$(debug-start) Resume capture' : '$(debug-pause) Pause capture', run: 'kunai.togglePause' },
       { label: inline.enabled ? '$(eye-closed) Hide inline values' : '$(eye) Show inline values', run: 'kunai.toggleInline' },
       { label: '$(debug-breakpoint-log) Toggle logpoint on this line', run: 'kunai.toggleLogpoint' },
+      { label: '$(watch) Toggle timepoint on this line', run: 'kunai.toggleTimepoint' },
+      { label: '$(pinned) Watch this line', run: 'kunai.watch' },
+      { label: '$(diff) Compare the value of this line with…', run: 'kunai.compare' },
+      { label: '$(history) Change how times are shown', run: 'kunai.timeFormat' },
       { label: points.coverage ? '$(shield) Hide coverage' : '$(shield) Show coverage', run: 'kunai.toggleCoverage' },
       { label: '$(terminal) Copy setup line for external terminals', run: 'kunai.copyShellSetup' },
       { label: '$(hubot) Connect an AI agent (MCP)', run: 'kunai.connectAgent' },
@@ -211,7 +265,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       if (e.document.uri.scheme !== 'file') return
       // From the bottom up, so that earlier positions stay valid.
       for (const change of [...e.contentChanges].sort((a, b) => b.rangeOffset - a.rangeOffset)) {
-        store.edit(e.document.uri.fsPath, change.range.start.line, change.range.start.character === 0, change.range.end.line - change.range.start.line, change.text.split('\n').length - 1)
+        const edit = [e.document.uri.fsPath, change.range.start.line, change.range.start.character === 0, change.range.end.line - change.range.start.line, change.text.split('\n').length - 1] as const
+        store.edit(...edit)
+        map.edit(...edit)
       }
       inline.schedule()
       points.schedule()

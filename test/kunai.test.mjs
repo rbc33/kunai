@@ -5,7 +5,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { test } from 'node:test'
-import { inlineLog, mcp, prettyLog, sleep, until, workspace } from './helpers.mjs'
+import { expandedLog, inlineLog, mcp, prettyLog, sleep, trend, until, workspace } from './helpers.mjs'
 
 const get = (port, url, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -357,4 +357,42 @@ test('functions that run elsewhere have no probes', async (t) => {
   ws.points({ 'p.js': [2] })
   await ws.run('node', ['p.js'])
   assert.deepEqual(ws.lines(), ['p.js:2 log n = 42', 'p.js:6 log 42'])
+})
+
+test('timepoints and tracepoints work at once, on any kind of line', async (t) => {
+  const ws = await workspace({ 'tm.js': "function work() {\n  const end = Date.now() + 60\n  while (Date.now() < end);\n}\nfunction run() {\n  console.log('a')\n  work()\n  console.log('b')\n}\nsetInterval(run, 150)\n" })
+  t.after(() => ws.close())
+  ws.points({})
+  ws.start('node', ['tm.js'])
+  await until(() => ws.lines().length >= 2)
+  ws.points({ 'tm.js': [{ line: 6, message: '$time' }, { line: 8, message: '$time' }, { line: 4 - 2, message: '$trace' }] })
+  await until(() => ws.lines().filter((l) => l.includes('⏱')).length >= 4)
+  const times = ws.lines().filter((l) => l.includes('⏱'))
+  const ms = times.map((l) => /^tm\.js:8 log ⏱ (\d+) ms since tm\.js:6$/.exec(l)).filter(Boolean).map((m) => Number(m[1]))
+  assert.ok(ms.length && ms.every((n) => n >= 59 && n < 130), times.join('\n'))
+  const trace = ws.store.logs.find((l) => l.method === 'trace')
+  assert.equal(inlineLog(trace, 200), 'Trace ← run tm.js:7')
+  assert.equal(trace.trail[0].name, 'work')
+})
+
+test('comparing and trends', () => {
+  const o = (total) => ({ method: 'log', args: [{ t: 'string', v: 'cart' }, { t: 'object', c: 'Object', p: [['total', { t: 'prim', v: total }], ['items', { t: 'array', c: 'Array', n: 2, p: [{ t: 'string', v: 'a' }, { t: 'object', c: 'Item', p: [] }] }]] }] })
+  assert.equal(expandedLog(o('3')), "cart\n{\n  total: 3,\n  items: [\n    'a',\n    Item {},\n  ],\n}\n")
+  const n = (v) => ({ method: 'log', args: [{ t: 'text', v: 'x =' }, { t: 'prim', v }] })
+  assert.equal(trend(['1', '1', '2', '5'].map(n)), '1 → 2 → 5')
+  assert.equal(trend(['1', '2', '3', '4', '5', '6'].map(n)), '… → 2 → 3 → 4 → 5 → 6')
+  assert.equal(trend(['1', '1'].map(n)), '')
+  assert.equal(trend([o('1'), o('2')]), '')
+})
+
+test('a callback inside a line does not hide the value of the line', async (t) => {
+  const ws = await workspace({ 'r.js': "function sum(list) {\n  const total = list.reduce((a, b) => a + b, 0)\n  return total\n}\nsum([1, 2, 3])\n" })
+  t.after(() => ws.close())
+  for (const line of [2, 1]) {
+    ws.store.clear()
+    ws.points({ 'r.js': [line] })
+    await ws.run('node', ['r.js'])
+    const want = ['r.js:2 log total = 6']
+    assert.deepEqual(ws.lines(), line === 2 ? want : ['r.js:1 log sum() {list: [1, 2, 3]}', ...want, 'r.js:3 log returns 6'])
+  }
 })

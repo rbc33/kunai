@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 process.env.KUNAI_HOME = fs.mkdtempSync(path.join(os.tmpdir(), 'kunai-home-'))
-export const { inlineLog, prettyLog, inlineArgs, installRuntime, Queries, Resolver, Server, Store } = await import('../dist/test/core.mjs')
+export const { expandedLog, trend, inlineLog, prettyLog, inlineArgs, installRuntime, Queries, Resolver, Server, Store } = await import('../dist/test/core.mjs')
 export const { hook, mcp } = installRuntime(path.resolve(import.meta.dirname, '../dist'))
 
 /** A folder with files, open in a pretend editor. */

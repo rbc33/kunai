@@ -32,6 +32,15 @@ function isAlive(pid: number): boolean {
   }
 }
 
+/** Where a line goes when `removed` lines after `start` become `added` lines. Undefined if it is gone. */
+export function mover(start: number, startsAtLineStart: boolean, removed: number, added: number): (line: number) => number | undefined {
+  return (line) => {
+    if (line < start || (line === start && !startsAtLineStart)) return line
+    if (line >= start + removed) return line + added - removed
+    return line - start < (startsAtLineStart ? added : added + 1) ? line : undefined
+  }
+}
+
 /** Every captured log, oldest first. */
 export class Store {
   logs: Log[] = []
@@ -177,11 +186,7 @@ export class Store {
   edit(file: string, start: number, startsAtLineStart: boolean, removed: number, added: number): void {
     if (removed === added) return
     let dirty = false
-    const move = (line: number): number | undefined => {
-      if (line < start || (line === start && !startsAtLineStart)) return line
-      if (line >= start + removed) return line + added - removed
-      return line - start < (startsAtLineStart ? added : added + 1) ? line : undefined
-    }
+    const move = mover(start, startsAtLineStart, removed, added)
     for (const [key, lines] of this.coverage.get(file) ?? []) {
       const moved: LineCoverage = new Map()
       for (const [line, value] of lines) {

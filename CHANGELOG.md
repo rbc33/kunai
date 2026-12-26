@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.0
+
+- Map: every line that logged, by file, with its last value and how it changed.
+- Watch a line to keep its value on top of the Map.
+- Compare two logged values side by side.
+- Timepoints measure the time between two lines, and tracepoints show who called a line.
+- Times can be shown since the previous log or since the first one.
+- A logpoint no longer counts the turns of a callback inside its line.
+
 ## 0.4.0
 
 - Logpoints: a breakpoint shows the value of its line, without pausing and without changing your code. On the first line of a function or a class it covers all of it. Messages with `{expressions}` and conditions work too.

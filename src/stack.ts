@@ -13,6 +13,9 @@ const GECKO = /^(?:[^@]*@)?(.+?):(\d+):(\d+)$/
 
 const SKIP = /^(node:|internal\/|native|<anonymous>|\[|about:|rsc:|bun:)|\/__kunai\/|[\\/]\.kunai[\\/]|\/@vite\/|\/@react-refresh|\/@id\/|[\\/]node_modules[\\/]|\/_next\/.*node_modules/
 
+/** Kunai's own functions in an instrumented file. */
+const PROBE = /^(?:\w+\.)?\$k[0-9a-z]{4,8}$/
+
 /** The frames of a stack that can be user code, innermost first. */
 export function parseStack(stack: string): Frame[] {
   const frames: Frame[] = []
@@ -24,8 +27,8 @@ export function parseStack(stack: string): Frame[] {
     if (!match) continue
     // Not a stack line but a message that ends like one.
     if (!v8 && !/^(\/|[a-z][\w-]*:)/i.test(match[0])) continue
-    if (SKIP.test(match[0])) continue
-    frames.push({ name: (v8?.[1]?.includes('<anonymous>') ? '' : v8?.[1]) || (gecko && line.includes('@') ? line.trim().split('@')[0] : '') || undefined, url: match[0], line: Number(match[1]), column: Number(match[2]) })
+    if (SKIP.test(match[0]) || PROBE.test(v8?.[1] ?? line.trim().split('@')[0])) continue
+    frames.push({ name: (v8?.[1]?.includes('<anonymous>') ? '' : v8?.[1]?.replace(/ \[as .*\]$/, '').replace(/^(Object|Timeout|Immediate|Window|process|Module)\.(?=[\w$]+$)/, '')) || (gecko && line.includes('@') ? line.trim().split('@')[0] : '') || undefined, url: match[0], line: Number(match[1]), column: Number(match[2]) })
   }
   return frames
 }

@@ -91,7 +91,7 @@ export class Points implements vscode.Disposable {
 }
 
 /** Adds or removes a logpoint on the lines of the cursors, also where the editor knows no debugger. */
-export function toggleLogpoint(): void {
+export function toggleLogpoint(message?: '$time' | '$trace'): void {
   const editor = vscode.window.activeTextEditor
   if (!editor || editor.document.uri.scheme !== 'file' || !SCRIPT.test(editor.document.uri.fsPath)) {
     void vscode.window.showInformationMessage(`Kunai: logpoints work in JavaScript and TypeScript files${editor ? `, not in ${path.basename(editor.document.uri.fsPath)}` : ''}.`)
@@ -100,7 +100,9 @@ export function toggleLogpoint(): void {
   const { uri } = editor.document
   for (const line of new Set(editor.selections.map((s) => s.active.line))) {
     const here = vscode.debug.breakpoints.filter((b) => b instanceof vscode.SourceBreakpoint && b.location.uri.fsPath === uri.fsPath && b.location.range.start.line === line)
+    // The same kind again takes it away, another kind takes its place.
+    const same = here.some((b) => !message || b.logMessage === message)
     if (here.length) vscode.debug.removeBreakpoints(here)
-    else vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line, 0)))])
+    if (!same) vscode.debug.addBreakpoints([new vscode.SourceBreakpoint(new vscode.Location(uri, new vscode.Position(line, 0)), true, undefined, undefined, message)])
   }
 }

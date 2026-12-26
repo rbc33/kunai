@@ -2,11 +2,14 @@ import path from 'node:path'
 import * as vscode from 'vscode'
 import { children, inline, inlineLog, place, prettyLog } from './format'
 import { graphValue } from './graph'
+import { duration } from './runtime/probes'
 import type { Value } from './protocol'
 import type { Step } from './resolver'
 import type { Log, Store } from './store'
 
-export type Node = { log: Log; times: number } | { name: string; value: Value; parent: string } | { step: Step; id: string }
+export type TimeFormat = 'clock' | 'previous' | 'start'
+
+export type Node = { log: Log; times: number; time?: string } | { name: string; value: Value; parent: string } | { step: Step; id: string }
 
 const ICONS = { log: 'circle-small-filled', warn: 'warning', error: 'error', network: 'globe' }
 
@@ -16,10 +19,11 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
   readonly onDidChangeTreeData = this.emitter.event
   readonly view: vscode.TreeView<Node>
   private filterText = ''
+  timeFormat: TimeFormat = 'clock'
   private timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly store: Store) {
-    this.view = vscode.window.createTreeView('kunai.logs', { treeDataProvider: this })
+    this.view = vscode.window.createTreeView('kunai.logs', { treeDataProvider: this, canSelectMany: true })
     store.onChange(() => {
       this.timer ??= setTimeout(() => {
         this.timer = undefined
@@ -55,14 +59,20 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
   }
 
   private roots(): Node[] {
-    const nodes: { log: Log; times: number; key: string }[] = []
+    const nodes: { log: Log; times: number; key: string; time?: string }[] = []
+    let first: number | undefined
+    let previous: number | undefined
     for (const log of this.store.logs) {
       const text = inlineLog(log, 300)
       if (this.filterText && !`${log.level} ${text} ${log.at?.file ?? ''}`.toLowerCase().includes(this.filterText)) continue
       const key = `${log.level}|${log.at?.file}:${log.at?.line}|${text}`
       const last = nodes[nodes.length - 1]
-      if (last?.key === key) nodes[nodes.length - 1] = { log, times: last.times + 1, key }
-      else nodes.push({ log, times: 1, key })
+      const since = this.timeFormat === 'start' ? first : previous
+      const time = this.timeFormat === 'clock' ? undefined : since === undefined ? 'start' : `+${duration(Math.max(0, log.time - since)).replace(/\.00 ms/, ' ms')}`
+      first ??= log.time
+      previous = log.time
+      if (last?.key === key) nodes[nodes.length - 1] = { log, times: last.times + 1, key, time }
+      else nodes.push({ log, times: 1, key, time })
     }
     return nodes.reverse()
   }
@@ -91,7 +101,7 @@ export class LogTree implements vscode.TreeDataProvider<Node>, vscode.Disposable
     item.contextValue = graphValue(log.args) ? 'log-graph' : 'log'
     item.iconPath = new vscode.ThemeIcon(log.method === 'logpoint' ? 'debug-breakpoint-log' : ICONS[log.level], new vscode.ThemeColor(`kunai.${log.level}`))
     const where = log.at ? `${path.basename(log.at.file)}:${log.at.line + 1}` : log.session.name
-    item.description = [times > 1 ? `×${times}` : '', where, new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')
+    item.description = [times > 1 ? `×${times}` : '', where, node.time ?? new Date(log.time).toLocaleTimeString()].filter(Boolean).join(' · ')
     // Not a plain string: RSCode draws only its first line inside the box.
     item.tooltip = new vscode.MarkdownString().appendCodeblock(prettyLog(log).slice(0, 3000), 'javascript')
     if (log.at) item.command = { command: 'kunai.openLocation', title: 'Go to Source', arguments: [log.id] }

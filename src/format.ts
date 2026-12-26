@@ -140,3 +140,34 @@ export function prettyLog(log: Loggable): string {
   const steps = (log.trail ?? []).map((s) => `\n    at ${s.name} (${place(s)})`)
   return (prettyArgs(log.args) || (log.method === 'trace' ? 'Trace' : '')) + steps.join('')
 }
+
+/** One property per line all the way down, so that a diff shows exactly what changed. */
+export function expanded(value: Value, indent = '', nested = false): string {
+  const items = children(value)
+  if (value.t === 'error') {
+    const more = items.map(([k, v]) => `\n${indent}  ${k}: ${expanded(v, indent + '  ', true)}`).join('')
+    return `${value.name}: ${value.m}${more}`
+  }
+  if (!items.length) return value.t === 'string' && !nested ? value.v : inline(value, 100000, true)
+  const deeper = indent + '  '
+  const list = value.t === 'array' || value.t === 'set'
+  const name = value.t === 'object' ? (value.c === 'Object' ? '' : `${value.c} `) : value.t === 'array' ? (value.c === 'Array' ? '' : `${value.c} `) : value.t === 'map' ? 'Map ' : 'Set '
+  const rows = items.map(([k, v]) => `${deeper}${list && k !== '…' ? '' : `${k}: `}${expanded(v, deeper, true)},`)
+  return `${name}${list ? '[' : '{'}\n${rows.join('\n')}\n${indent}${list ? ']' : '}'}`
+}
+
+export const expandedLog = (log: Loggable): string => log.args.map((a) => expanded(a)).join('\n') + '\n'
+
+const scalar = (v: Value | undefined): string | undefined => (v?.t === 'prim' || (v?.t === 'string' && v.v.length <= 20) ? inline(v, 24, true) : undefined)
+
+/** "12 → 14 → 20": how a simple value changed, or nothing if it did not. */
+export function trend(logs: Loggable[], max = 5): string {
+  const seen: string[] = []
+  for (const log of logs) {
+    const value = scalar(log.args[log.args.length - 1])
+    if (value === undefined) return ''
+    if (value !== seen[seen.length - 1]) seen.push(value)
+  }
+  if (seen.length < 2) return ''
+  return (seen.length > max ? '… → ' : '') + seen.slice(-max).join(' → ')
+}

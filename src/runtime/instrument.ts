@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Point, ProbeTable } from '../protocol'
 import { Resolver } from '../resolver'
-import { messageParts, probesAt } from './probes'
+import { messageParts, probesAt, special } from './probes'
 
 type Any = any
 
@@ -374,7 +374,7 @@ export class Instrumenter {
     }
     table.f.forEach((file, index) => {
       for (const point of points[file] ?? []) {
-        if (!point.message && !point.condition) continue
+        if ((!point.message && !point.condition) || special(point)) continue
         const codes = messageParts(point.message ?? '').flatMap((p) => (p.code ? [p.code] : []))
         if (![...codes, ...(point.condition ? [point.condition] : [])].every(parses)) continue
         const i = probesAt(table, index, point.line).ids.find((n) => customAt.has(n))
@@ -391,8 +391,8 @@ export class Instrumenter {
     // On the first line and hoisted: a function may be called before the module's own code runs.
     const json = JSON.stringify(table).replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
     const helpers =
-      `${MARK}function ${id}m(){var g=globalThis.__kunaiProbes;return ${id}.m=g?g(${json}):{n:[],o:[],d(){},v(){},x(){}}}` +
-      `function ${id}(i){var m=${id}.m||${id}m();if(!m.n[i]++)m.d()}` +
+      `${MARK}function ${id}m(){var g=globalThis.__kunaiProbes;return ${id}.m=g?g(${json}):{n:[],o:[],d(){},v(){},x(){},z(){}}}` +
+      `function ${id}(i){var m=${id}.m||${id}m();if(!m.n[i]++)m.d();if(m.o[i]>2)m.z(i)}` +
       `function ${id}o(i){return (${id}.m||${id}m()).o[i]}` +
       `function ${id}v(i,v){${id}.m.v(i,v,true)}` +
       `function ${id}e(i,v){var m=${id}.m||${id}m();if(m.o[i])m.v(i,v);return v}` +
