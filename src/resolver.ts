@@ -24,6 +24,7 @@ export interface Origin {
   session: Session
   via?: Via
   scripts?: string[]
+  evals?: Record<string, string>
 }
 
 interface Script {
@@ -64,7 +65,8 @@ function mapUrl(text: string): string | undefined {
   return url && text.length - at - 17 - url.length < 2000 ? url : undefined
 }
 
-function get(url: string, port: number | undefined): Promise<string | undefined> {
+/** Asks a server on this machine. */
+export function get(url: string, port: number | undefined): Promise<string | undefined> {
   return new Promise((resolve) => {
     const target = new URL(url)
     const secure = target.protocol === 'https:'
@@ -123,6 +125,7 @@ export class Resolver {
   private roots: { given: string; real: string }[] = []
   private readonly cache = new Map<string, { version: string; script: Promise<Script | undefined> }>()
   private readonly exists = new Map<string, boolean>()
+  private readonly evalMaps = new Map<string, TraceMap>()
 
   constructor(roots: string[]) {
     this.setRoots(roots)
@@ -164,6 +167,19 @@ export class Resolver {
   /** "unknown": user code for sure, but not where. An outer frame would be a wrong answer. */
   private async resolveFrame(frame: Frame, origin: Origin): Promise<Location | 'unknown' | undefined> {
     const { url } = frame
+    const evaluated = origin.evals?.[url]
+    if (typeof evaluated === 'string') {
+      let map = this.evalMaps.get(evaluated)
+      if (!map) {
+        map = parseMap(decodeDataUrl(evaluated) ?? '')
+        if (!map) return 'unknown'
+        this.evalMaps.set(evaluated, map)
+        if (this.evalMaps.size > 50) this.evalMaps.delete(this.evalMaps.keys().next().value!)
+      }
+      return this.trace({ text: '', map, base: url }, frame, origin)
+    }
+    // A hot update of Turbopack whose map is not known: the file of that name has other lines.
+    if (/\?id=(%5B|\[)project/.test(url)) return 'unknown'
     if (/^(webpack-internal|webpack|turbopack):/.test(url)) return this.resolveBundled(frame, origin)
     if (/^https?:/.test(url)) {
       const script = await this.fetchScript(url, origin)

@@ -10,7 +10,7 @@ import { messageParts, probesAt, special } from './probes'
 
 type Any = any
 
-const MAX_SIZE = 3 * 1024 * 1024
+const MAX_SIZE = 20 * 1024 * 1024
 /** Functions given to these run somewhere else, such as a page of Puppeteer, where the probes do not exist. */
 const ELSEWHERE = /^(evaluate|evaluateHandle|evaluateAll|evaluateOnNewDocument|\$eval|\$\$eval|waitForFunction|addInitScript|executeScript|executeAsyncScript|pageFunction)$/
 const FOREIGN = /^(worklet|use workflow|use step)$/
@@ -22,6 +22,10 @@ export interface Input {
   name: string
   cwd: string
   points: Record<string, Point[]>
+  /** The source map, if the code only has its address. */
+  mapJson?: string
+  /** The file of a module that a bundler wrapped in eval. */
+  file?: string
 }
 
 interface Place {
@@ -64,6 +68,7 @@ export class Instrumenter {
   run(input: Input): string | undefined {
     const { code, name } = input
     if (!code || code.length > MAX_SIZE || code.includes(MARK)) return undefined
+    if (EVAL.test(code)) return this.evals(input)
     const key = `${name}\n${hash(code)}\n${JSON.stringify(input.points)}`
     const known = this.cache.get(key)
     if (known !== undefined) return known || undefined
@@ -76,12 +81,41 @@ export class Instrumenter {
     return result
   }
 
-  private transform({ code, name, cwd, points }: Input): string | undefined {
+  /** webpack's eval devtools: every module is a string of its own, with its name at the end. */
+  private evals({ code, cwd, points }: Input): string | undefined {
+    let changed = false
+    const out = code.replace(EVALS, (all, open: string, json: string, close: string) => {
+      try {
+        const text: string = JSON.parse(json)
+        const module = /\/\/# sourceURL=(webpack(?:-internal)?:\/\/\S+)\s*\}?\s*$/.exec(text)?.[1]
+        if (!module || module.includes('/node_modules/')) return all
+        const file = this.resolver.sourceFile(module, '', cwd)
+        const result = file && this.run({ code: text, name: module, cwd, points, file })
+        if (!result) return all
+        changed = true
+        return open + JSON.stringify(result) + close
+      } catch {
+        return all
+      }
+    })
+    return changed ? out : undefined
+  }
+
+  private transform({ code, name, cwd, points, mapJson, file }: Input): string | undefined {
     const isUrl = /^https?:/.test(name)
-    const { map, start, base } = readMap(code, name)
-    const own = isUrl ? this.resolver.sourceFile(new URL(name).pathname, '', cwd) : this.resolver.sourceFile(name, '', cwd)
+    const { map, start, base } = readMap(code, name, mapJson)
+    // Without a map, the lines that the bundler left alone tell where the others are.
+    const guess = file && !map ? alignLines(code, file) : undefined
+    if (file && !map && !guess) return undefined
+    const own = file ? file : isUrl ? this.resolver.sourceFile(new URL(name).pathname, '', cwd) : this.resolver.sourceFile(name, '', cwd)
     if (!map && !own) return undefined
     const sources = new Map<string, string | undefined>()
+    const sourceFile = (source: string) => {
+      if (!sources.has(source)) sources.set(source, file ?? this.resolver.sourceFile(source, base, cwd))
+      return sources.get(source)
+    }
+    // A chunk of libraries: not worth parsing.
+    if (map && !map.sources.some((s) => s && sourceFile(s))) return undefined
     const lineStarts = [0]
     for (let i = code.indexOf('\n'); i >= 0; i = code.indexOf('\n', i + 1)) lineStarts.push(i + 1)
     // Minified code has no lines to show anything on, unless a map gives them back.
@@ -97,12 +131,15 @@ export class Instrumenter {
     }
     const place = (offset: number, bias: typeof GREATEST_LOWER_BOUND | typeof LEAST_UPPER_BOUND = GREATEST_LOWER_BOUND): Place | undefined => {
       const line = lineOf(offset)
+      if (guess) {
+        const at = guess.lines[line]
+        return at === undefined ? undefined : { file: own!, line: at + 1 }
+      }
       if (!map) return { file: own!, line: line + 1 }
       const found = originalPositionFor(map, { line: line + 1, column: offset - lineStarts[line], bias })
       if (!found.source) return undefined
-      if (!sources.has(found.source)) sources.set(found.source, this.resolver.sourceFile(found.source, base, cwd))
-      const file = sources.get(found.source)
-      return file ? { file, line: found.line } : undefined
+      const at = sourceFile(found.source)
+      return at ? { file: at, line: found.line } : undefined
     }
 
     const options = { ecmaVersion: 'latest', allowHashBang: true, allowReturnOutsideFunction: true, allowAwaitOutsideFunction: true } as const
@@ -430,6 +467,9 @@ export class Instrumenter {
     if (map) {
       const decoded = decodedMappings(map).map((segments, line) => segments.map((s) => [moved(line, s[0]), ...s.slice(1)] as typeof s))
       json2 = { version: 3, sources: map.sources, sourcesContent: map.sourcesContent, names: map.names, mappings: encode(decoded as Any) }
+    } else if (guess) {
+      const lines = code.split('\n').map((_, line) => (guess.lines[line] === undefined ? [] : [[0, 0, guess.lines[line], 0] as [number, number, number, number]]))
+      json2 = { version: 3, sources: [name], sourcesContent: [guess.source], names: [], mappings: encode(lines) }
     } else if (isUrl) {
       // So that the browser's tools show the user's own code.
       const lines = code.split('\n').map((text, line) => {
@@ -447,7 +487,34 @@ export class Instrumenter {
   }
 }
 
-function readMap(code: string, name: string): { map?: TraceMap; start?: number; base: string } {
+/** webpack: eval("…") or eval(__webpack_require__.ts("…")). */
+const EVAL = /\beval\((?:__webpack_require__\.ts\()?"/
+const EVALS = /(\beval\((?:__webpack_require__\.ts\()?)("(?:[^"\\\n]|\\.)*")(\))/g
+
+/**
+ * The source line of each line of a module that has no source map, or undefined if it was compiled too much. webpack
+ * itself only adds lines at the top and rewrites names inside of the others.
+ */
+export function alignLines(code: string, file: string): { lines: (number | undefined)[]; source: string } | undefined {
+  const source = fs.readFileSync(file, 'utf8')
+  const from = source.split('\n').map((l) => l.trim())
+  const to = code.split('\n').map((l) => l.trim())
+  const where = new Map<string, number[]>()
+  from.forEach((l, i) => {
+    if (l.length > 3) where.set(l, [...(where.get(l) ?? []), i])
+  })
+  // How far apart the equal lines are, most of the times.
+  const votes = new Map<number, number>()
+  to.forEach((l, i) => {
+    for (const j of where.get(l) ?? []) votes.set(i - j, (votes.get(i - j) ?? 0) + 1)
+  })
+  const [shift, count] = [...votes].sort((a, b) => b[1] - a[1])[0] ?? [0, 0]
+  const meaningful = from.filter((l) => l.length > 3 && !/^(import|export|\/\/|\*|\/\*)/.test(l)).length
+  if (count < Math.max(1, meaningful * 0.4)) return undefined
+  return { source, lines: to.map((l, i) => (l && i - shift >= 0 && i - shift < from.length && from[i - shift] ? i - shift : undefined)) }
+}
+
+function readMap(code: string, name: string, given?: string): { map?: TraceMap; start?: number; base: string } {
   const isUrl = /^https?:/.test(name)
   const base = isUrl ? name : path.dirname(name)
   const start = code.lastIndexOf('//# sourceMappingURL=')
@@ -456,16 +523,27 @@ function readMap(code: string, name: string): { map?: TraceMap; start?: number; 
   try {
     let json: string | undefined
     let from = base
-    if (url.startsWith('data:')) {
+    if (given) {
+      json = given
+      from = new URL(url, base).href
+    } else if (url.startsWith('data:')) {
       const comma = url.indexOf(',')
       json = /;base64$/.test(url.slice(0, comma)) ? Buffer.from(url.slice(comma + 1), 'base64').toString('utf8') : decodeURIComponent(url.slice(comma + 1))
     } else if (!isUrl) {
-      const file = path.resolve(base, url)
+      let file = path.resolve(base, url)
+      if (!fs.existsSync(file)) file = path.resolve(base, decodeURIComponent(url))
       json = fs.readFileSync(file, 'utf8')
       from = path.dirname(file)
     }
-    if (json) return { map: new FlattenMap(JSON.parse(json), null), start, base: from }
+    if (json) return { map: new FlattenMap(JSON.parse(json.replace(/^\)\]\}'[^\n]*\n/, '')), null), start, base: from }
   } catch {}
   // A map that cannot be read here: its lines would be wrong.
   return isUrl ? { base, start, map: new TraceMap({ version: 3, sources: [], names: [], mappings: '' }) } : { base }
+}
+
+/** Where the source map of a script is, if it is not in it. */
+export function externalMap(code: string): string | undefined {
+  const at = code.lastIndexOf('//# sourceMappingURL=')
+  const url = at < 0 ? '' : /^\S*/.exec(code.slice(at + 21))![0]
+  return url && !url.startsWith('data:') && code.length - at < 2000 ? url : undefined
 }

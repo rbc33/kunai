@@ -2,6 +2,7 @@
 import type { Batch, Control, RawEntry, Session } from '../protocol'
 import { EVAL_BUNDLE, patchConsole, patchFetch, patchXhr, Queue, sendUncaught } from './capture'
 import { Probes } from './probes'
+import { Evals } from './turbopack'
 
 ;(() => {
   const w = window as any
@@ -35,10 +36,12 @@ import { Probes } from './probes'
     }
   }
 
+  const evals = new Evals()
+  let control: Control | undefined
   const queue = new Queue((entries, dropped) => {
     // eval bundles need the list of scripts to be mapped.
     const evalBundle = entries.some((e) => EVAL_BUNDLE.test(e.stack))
-    post({ id: random(), session, entries, dropped, scripts: evalBundle ? scripts() : undefined })
+    post({ id: random(), session, entries, dropped, scripts: evalBundle ? scripts() : undefined, evals: evals.of(entries.map((e) => e.stack)) })
   }, setTimeout.bind(w) as typeof setTimeout)
 
   function post(batch: Batch, leaving = false): void {
@@ -52,6 +55,21 @@ import { Probes } from './probes'
   const send = (e: RawEntry) => queue.push(e)
   // Announces the page, so the previous load's values are cleared even if this one logs nothing.
   post({ id: random(), session, entries: [] })
+  const X = w.XMLHttpRequest
+  const { open, send: sendXhr } = X.prototype
+  // Turbopack's hot updates. The module runs right after this, so the probes cannot wait for a promise.
+  w.__kunaiEval = (code: string) => {
+    try {
+      if (control?.instrument) {
+        const xhr = new X()
+        open.call(xhr, 'POST', `${endpoint.origin}/__kunai/instrument`, false)
+        sendXhr.call(xhr, code)
+        if (xhr.status === 200 && xhr.responseText) code = xhr.responseText
+      }
+      evals.add(code)
+    } catch {}
+    return code
+  }
   patchConsole(console, send)
   if (network) {
     // Dev server plumbing is noise.
@@ -81,7 +99,7 @@ import { Probes } from './probes'
     listen()
   })
   w.__kunaiProbes = probes.make
-  let control: Control | undefined = w.__kunaiControl
+  control = w.__kunaiControl
   if (control) probes.apply(control)
 
   let listening = false

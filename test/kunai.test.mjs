@@ -5,7 +5,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { test } from 'node:test'
-import { expandedLog, inlineLog, mcp, prettyLog, sleep, trend, until, workspace } from './helpers.mjs'
+import { Evals, expandedLog, Instrumenter, patchRuntime, Probes, inlineLog, mcp, prettyLog, sleep, trend, until, workspace } from './helpers.mjs'
 
 const get = (port, url, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -395,4 +395,66 @@ test('a callback inside a line does not hide the value of the line', async (t) =
     const want = ['r.js:2 log total = 6']
     assert.deepEqual(ws.lines(), line === 2 ? want : ['r.js:1 log sum() {list: [1, 2, 3]}', ...want, 'r.js:3 log returns 6'])
   }
+})
+
+/** Runs instrumented code here and returns what its logpoints said. */
+function evaluate(code, root, points) {
+  const said = []
+  const probes = new Probes((e) => said.push(`${path.relative(root, e.at.file)}:${e.at.line} ${inlineLog(e, 100)}`), () => {})
+  probes.apply({ version: 1, instrument: true, points: Object.fromEntries(Object.entries(points).map(([f, lines]) => [path.join(root, f), lines.map((line) => ({ line }))])) })
+  globalThis.__kunaiProbes = probes.make
+  try { (0, eval)(code) } finally { delete globalThis.__kunaiProbes }
+  return said
+}
+
+test('webpack modules inside eval, with and without a source map', async (t) => {
+  const source = "import { k } from './k'\n\nexport function area(r) {\n  const a = k * r\n  return a\n}\narea(2)\n"
+  const ws = await workspace({ 'src/m.js': source, 'src/k.js': 'export const k = 3\n' })
+  t.after(() => ws.close())
+  const body = "__webpack_require__.r(__webpack_exports__);\n/* harmony import */ var _k = { k: 3 };\n\n\nfunction area(r) {\n  const a = _k.k * r\n  return a\n}\narea(2)\n"
+  const { map } = await esbuild.transform(source, { sourcefile: './src/m.js', sourcemap: 'external', format: 'esm' })
+  const wrap = (text) => `var __webpack_exports__ = {}, __webpack_require__ = { r() {} };\neval(${JSON.stringify(`{${text}\n\n//# sourceURL=webpack-internal:///./src/m.js\n}`)})`
+  const ins = new Instrumenter([ws.root])
+  const run = (code) => evaluate(ins.run({ code, name: path.join(ws.root, 'dist/main.js'), cwd: ws.root, points: {} }), ws.root, { 'src/m.js': [4, 5] })
+  const want = ['src/m.js:4 a = 6', 'src/m.js:5 returns 6']
+  assert.deepEqual(run(wrap(body)), want)
+  const { code } = await esbuild.transform(source.replace("import { k } from './k'", 'const k = 3   '), { sourcefile: './src/m.js', sourcemap: 'inline', format: 'esm' })
+  assert.ok(map)
+  assert.deepEqual(run(wrap(code.replace(/^export .*;$/m, '').replace(/export \{[^}]*\};?/, ''))), want)
+  // A module of a library stays as it is.
+  assert.equal(ins.run({ code: wrap(body).replaceAll('./src/m.js', './node_modules/m/m.js'), name: path.join(ws.root, 'dist/x.js'), cwd: ws.root, points: {} }), undefined)
+})
+
+test('bundles whose source map is another file of the server', async (t) => {
+  const ws = await workspace({
+    'src/a.ts': "import { twice } from './b'\nconst n: number = twice(4)\nconsole.log(n)\n",
+    'src/b.ts': 'export function twice(x: number): number {\n  const y = x * 2\n  return y\n}\n',
+    'server.js': "const http = require('http'), fs = require('fs')\nhttp.createServer((q, r) => { const f = 'out' + q.url; if (!fs.existsSync(f)) return r.writeHead(404).end(); r.setHeader('content-type', f.endsWith('.js') ? 'text/javascript' : 'application/json'); fs.createReadStream(f).pipe(r) }).listen(0, function () { console.log(this.address().port) })\n",
+  })
+  t.after(() => ws.close())
+  await esbuild.build({ entryPoints: [path.join(ws.root, 'src/a.ts')], outfile: path.join(ws.root, 'out/app.js'), bundle: true, sourcemap: true })
+  ws.points({ 'src/a.ts': [2] })
+  const child = ws.start('node', ['server.js'])
+  await until(() => /\d+\n/.test(child.output))
+  const { body, headers } = await get(Number(child.output), '/app.js', { 'sec-fetch-dest': 'script' })
+  assert.equal(headers['content-length'], String(Buffer.byteLength(body)))
+  assert.deepEqual(evaluate(body, ws.root, { 'src/a.ts': [2], 'src/b.ts': [2] }), ['src/b.ts:2 y = 8', 'src/a.ts:2 n = 8'])
+  const map = JSON.parse(Buffer.from(/base64,(\S+)/.exec(body)[1], 'base64'))
+  assert.equal(map.sources.length, 2)
+})
+
+test("Turbopack's hot updates keep their source maps", async (t) => {
+  assert.match(patchRuntime('function _eval({ code, url, map }) {\n  code += url;\n  return eval(code);\n}'), /return eval\(\(globalThis\.__kunaiEval\|\|/)
+  assert.match(patchRuntime('function inlineSourcemaps(entry) {\n  let code = entry.code\n  return code;\n}'), /return \(globalThis\.__kunaiEval/)
+  assert.equal(patchRuntime('function other() { return code; }'), 'function other() { return code; }')
+  const ws = await workspace({ 'app/p.tsx': '\n\n\nconsole.log(1)\n' })
+  t.after(() => ws.close())
+  const { map } = await esbuild.transform('\n\n\nconsole.log(1)\n', { sourcefile: `file://${ws.root}/app/p.tsx`, sourcemap: 'external' })
+  const url = 'http://localhost:9/_next/static/chunks/x.js?id=%5Bproject%5D/app/p.tsx+(ecmascript)'
+  const evals = new Evals()
+  evals.add(`console.log(1);\n\n//# sourceURL=${url}\n//# sourceMappingURL=data:application/json;charset=utf-8;base64,${Buffer.from(map).toString('base64')}`)
+  const stack = `Error\n    at Page (${url}:1:9)`
+  const session = { id: 's', key: 'http://localhost:9#t', kind: 'browser', name: 'x' }
+  await ws.store.add({ id: '1', session, entries: [{ level: 'log', method: 'log', args: [{ t: 'prim', v: '1' }], stack, time: 0 }], evals: evals.of([stack]) })
+  assert.deepEqual(ws.lines(), ['app/p.tsx:4 log 1'])
 })

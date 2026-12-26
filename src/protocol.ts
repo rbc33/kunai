@@ -46,6 +46,8 @@ export interface Batch {
   /** Script URLs loaded by the page, or files loaded by the program, to find code that a bundler wrapped in eval. */
   scripts?: string[]
   coverage?: FileCoverage[]
+  /** The source maps (data URLs) of code that ran in eval, by its name in the stacks. */
+  evals?: Record<string, string>
 }
 
 /** [line, probes that ran, probes], 1-based. */

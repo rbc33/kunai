@@ -80,7 +80,7 @@ export class Store {
     let dirty = this.begin(session)
     if (batch.coverage?.length) dirty = this.cover(session, batch.coverage) || dirty
     if (!this.paused) {
-      const origin = { session, via, scripts: batch.scripts }
+      const origin = { session, via, scripts: batch.scripts, evals: batch.evals }
       const locations = new Map<string, Promise<Location | undefined>>()
       const locate = (stack: string) => {
         let found = locations.get(stack)

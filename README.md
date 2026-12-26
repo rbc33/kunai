@@ -47,7 +47,7 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 
 The first time, restart your program or reload the page. After that, logpoints come and go while it runs. A new message or condition needs the file to load again: save it, or reload.
 
-They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages whose server sends each file on its own, such as Vite and plain scripts. Not yet in Next.js or webpack pages, Vue and Svelte are untested, and Bun is not supported. Kunai adds the probes in memory while your code loads, and only while you use one of the two. Programs under a debugger are left alone.
+They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages of Vite, Next.js, webpack and plain scripts, with JavaScript, TypeScript, React, Vue and Svelte. Bun is not supported, and Next.js middleware is untested. Kunai adds the probes in memory while your code loads, and only while you use one of the two. Programs under a debugger are left alone.
 
 ## AI agents (MCP)
 
@@ -69,7 +69,7 @@ The project has to be open in the editor. What an agent reads is sent to its AI 
 
 ## Tested with
 
-Node.js 22, Bun, tsx, Express, Vite, Next.js 16 (Turbopack and webpack: server components, route handlers and client), webpack with every common `devtool`, Vitest and Jest. Other servers based on Node's `http` module should work too.
+Node.js 22, Bun, tsx, Express, Vite (React, Vue and Svelte), Next.js 16 (Turbopack and webpack: server components, route handlers and client), webpack with every common `devtool`, Vitest and Jest. Other servers based on Node's `http` module should work too.
 
 ## How it works
 

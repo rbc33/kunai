@@ -11,6 +11,7 @@ import { wrapHtml } from './html'
 import type { Loader } from './loader'
 import { Probes } from './probes'
 import { contains, HOME, serversFor } from './registry'
+import { Evals, PAGE_RUNTIME, patchRuntime, SERVER_RUNTIME } from './turbopack'
 
 const PREFIX = '/__kunai/'
 const MAX_BODY = 20 * 1024 * 1024
@@ -103,11 +104,13 @@ function main(): void {
   // Test runners kill their workers as soon as the last test ends, without an "exit" event. A request could be lost.
   const shortLived = threadId > 0 || (!!process.send && /[\\/]node_modules[\\/]/.test(program))
   let sent = 0
+  const evals = new Evals()
   const deliverBatch = (entries: RawEntry[], dropped?: number, coverage?: Batch['coverage']) => {
     const batch: Batch = { id: `${sessionId}.${sent++}`, session: describe(), entries, dropped, coverage }
     if (entries.some((e) => EVAL_BUNDLE.test(e.stack))) {
       batch.scripts = Object.keys(require.cache).filter((f) => f.startsWith(cwd) && !/[\\/]node_modules[\\/]/.test(f)).slice(-500)
     }
+    batch.evals = evals.of(entries.map((e) => e.stack))
     const body = JSON.stringify(batch)
     if (shortLived && leaveFile(batch.id, body)) return
     pending.set(batch.id, body)
@@ -139,6 +142,20 @@ function main(): void {
       loader = new L(found.registration.folders, cwd, () => control)
     }
     return loader
+  }
+  if (/[\\/]next([\\/]|$)/.test(program)) {
+    g.__kunaiEval = (code: string) => {
+      try {
+        if (instrumented) code = getLoader().evalModule(code)
+        evals.add(code)
+      } catch {}
+      return code
+    }
+    const { prototype } = nodeModule as any
+    const compile = prototype._compile
+    prototype._compile = function (content: string, file: string, ...rest: unknown[]) {
+      return compile.call(this, SERVER_RUNTIME.test(file) ? patchRuntime(content) : content, file, ...rest)
+    }
   }
   if (instrumented) getLoader().installInNode()
 
@@ -210,6 +227,7 @@ function main(): void {
       return
     }
     if (req.method !== 'POST' || (site && site !== 'same-origin')) return reply(403)
+    const evaluated = req.url!.startsWith(PREFIX + 'instrument')
     const chunks: Buffer[] = []
     let size = 0
     req.on('data', (chunk: Buffer) => {
@@ -217,6 +235,10 @@ function main(): void {
       if (size <= MAX_BODY) chunks.push(chunk)
     })
     req.on('end', () => {
+      if (evaluated) {
+        const code = Buffer.concat(chunks).toString('utf8')
+        return reply(200, 'text/plain; charset=utf-8', control.instrument && size <= MAX_BODY ? getLoader().evalModule(code) : code)
+      }
       reply(204)
       if (size > MAX_BODY) return
       const secure = !!(req.socket as any).encrypted
@@ -234,7 +256,7 @@ function main(): void {
             relay(req, res)
             return true
           }
-          if (control.instrument) getLoader().wrapScript(req, res)
+          if (control.instrument || PAGE_RUNTIME.test(req.url ?? '')) getLoader().wrapScript(req, res)
           wrapHtml(req, res, `${PREFIX}client.js${server.registration.network ? '' : '?net=0'}`)
         } catch {}
       }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Logpoints and coverage in Next.js (Turbopack and webpack: pages, server components and route handlers) and in webpack pages with every common `devtool`.
+- They stay on after a hot update.
+- Fixed: with Turbopack, logs of a file that was just saved lost their line until the page or the server started again.
+
 ## 0.5.0
 
 - Map: every line that logged, by file, with its last value and how it changed.

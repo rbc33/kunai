@@ -3,8 +3,10 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import nodeModule from 'node:module'
 import { fileURLToPath } from 'node:url'
 import type { Control } from '../protocol'
-import { Instrumenter } from './instrument'
+import { get } from '../resolver'
+import { externalMap, Instrumenter } from './instrument'
 import { contains } from './registry'
+import { PAGE_RUNTIME, patchRuntime } from './turbopack'
 
 export class Loader {
   private readonly instrumenter: Instrumenter
@@ -16,6 +18,12 @@ export class Loader {
   private file(code: string, file: string): string | undefined {
     if (!this.folders.some((f) => contains(f, file)) || /[\\/]node_modules[\\/]/.test(file)) return undefined
     return this.instrumenter.run({ code, name: file, cwd: this.cwd, points: this.control().points })
+  }
+
+  /** A module that is about to be evaluated as text. */
+  evalModule(code: string): string {
+    const name = /\/\/# sourceURL=(\S+)/.exec(code.slice(code.lastIndexOf('//# sourceURL=')))?.[1] ?? 'eval'
+    return this.instrumenter.run({ code, name, cwd: this.cwd, points: this.control().points }) ?? code
   }
 
   /** CommonJS through _compile, which transpilers call with their output. ES modules through the loader hooks. */
@@ -106,23 +114,31 @@ export class Loader {
       if (!hold) return end.apply(res, args as any)
       add(args[0], args[1])
       const body = Buffer.concat(chunks)
-      const instrumented = ((): string | undefined => {
-        try {
-          const secure = !!(req.socket as any).encrypted
-          return instrumenter.run({ code: body.toString('utf8'), name: `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}${req.url}`, cwd, points: control().points })
-        } catch {
-          return undefined
-        }
-      })()
-      const out = instrumented === undefined ? body : Buffer.from(instrumented)
-      const passed = head?.[head.length - 1]
-      if (passed && typeof passed === 'object') for (const k of Object.keys(passed)) if (/^(content-length|etag|last-modified|cache-control)$/i.test(k)) delete passed[k]
-      for (const name of ['etag', 'last-modified', 'transfer-encoding']) res.removeHeader(name)
-      res.setHeader('cache-control', 'no-store')
-      res.setHeader('content-length', out.length)
-      if (head) writeHead.apply(res, head as any)
+      const code = body.toString('utf8')
+      const secure = !!(req.socket as any).encrypted
+      const name = `${secure ? 'https' : 'http'}://${req.headers.host ?? 'localhost'}${req.url}`
       const done = args.find((a) => typeof a === 'function')
-      return done ? (end as any).call(res, out, done) : (end as any).call(res, out)
+      const send = (mapJson?: string) => {
+        let instrumented: string | undefined
+        try {
+          if (PAGE_RUNTIME.test(req.url!)) instrumented = patchRuntime(code)
+          else if (control().instrument) instrumented = instrumenter.run({ code, name, cwd, points: control().points, mapJson })
+        } catch {}
+        const out = instrumented === undefined ? body : Buffer.from(instrumented)
+        const passed = head?.[head.length - 1]
+        if (passed && typeof passed === 'object') for (const k of Object.keys(passed)) if (/^(content-length|etag|last-modified|cache-control)$/i.test(k)) delete passed[k]
+        for (const name of ['etag', 'last-modified', 'transfer-encoding']) res.removeHeader(name)
+        res.setHeader('cache-control', 'no-store')
+        res.setHeader('content-length', out.length)
+        if (head) writeHead.apply(res, head as any)
+        if (done) (end as any).call(res, out, done)
+        else (end as any).call(res, out)
+      }
+      const map = control().instrument && !PAGE_RUNTIME.test(req.url!) ? externalMap(code) : undefined
+      if (!map) send()
+      // The same server has it. Without it the script goes out as it is.
+      else get(new URL(map, name).href, req.socket.localPort).then(send, () => send())
+      return res
     } as any
     const { instrumenter, cwd, control } = this
   }
