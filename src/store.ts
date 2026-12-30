@@ -302,8 +302,8 @@ export class Store {
   }
 
   /** A program or page that runs without probes. */
-  get uninstrumented(): boolean {
-    return [...this.sessions.values()].some((s) => !s.instrumented && !s.language && (s.kind === 'browser' || !s.pid || isAlive(s.pid)))
+  uninstrumented(coverage: boolean): boolean {
+    return [...this.sessions.values()].some((s) => !s.instrumented && (!s.live || coverage) && (s.kind === 'browser' || !s.pid || isAlive(s.pid)))
   }
 
   forgetNear(): void {

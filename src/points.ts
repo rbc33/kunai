@@ -3,7 +3,8 @@ import * as vscode from 'vscode'
 import type { Control, Point } from './protocol'
 import type { Store } from './store'
 
-const SCRIPT = /\.([cm]?[jt]sx?|vue|svelte)$/i
+const SCRIPT = /\.([cm]?[jt]sx?|vue|svelte|pyw?)$/i
+const PYTHON = /\.pyw?$/i
 
 /** Turns the editor's breakpoints into logpoints, and draws the coverage. */
 export class Points implements vscode.Disposable {
@@ -36,19 +37,23 @@ export class Points implements vscode.Disposable {
         if (!(b instanceof vscode.SourceBreakpoint) || !b.enabled) continue
         const { uri, range } = b.location
         if (uri.scheme !== 'file' || !SCRIPT.test(uri.fsPath)) continue
-        count++
+        // JavaScript gets probes when it loads. Python does not need them.
+        if (!PYTHON.test(uri.fsPath)) count++
         ;(points[uri.fsPath] ??= []).push({ line: range.start.line + 1, message: b.logMessage || undefined, condition: b.condition || undefined })
       }
     }
     const instrument = this.enabled && (this.coverage || this.predict || count > 0)
     const was = this.control
     const predict = this.enabled && this.predict
+    const coverage = this.enabled && this.coverage
+    const asks = instrument || Object.keys(points).length > 0
+    const asked = was.instrument || Object.keys(was.points).length > 0
     if (!predict) this.store.forgetNear()
-    if (instrument === was.instrument && predict === !!was.predict && JSON.stringify(points) === JSON.stringify(was.points)) return this.schedule()
-    this.control = { version: Date.now(), instrument, predict, points }
+    if (instrument === was.instrument && predict === !!was.predict && coverage === !!was.coverage && JSON.stringify(points) === JSON.stringify(was.points)) return this.schedule()
+    this.control = { version: Date.now(), instrument, predict, coverage, points }
     this.onControl(this.control)
     this.store.keepPoints((file, line) => !!points[file]?.some((p) => p.line === line + 1))
-    if (instrument && !was.instrument && was.version && this.store.uninstrumented && !this.told) {
+    if (((asks && !asked) || (coverage && !was.coverage)) && was.version && this.store.uninstrumented(coverage && !was.coverage) && !this.told) {
       this.told = true
       void vscode.window.showInformationMessage('Kunai: this starts with the next run. Restart your program, and reload the page.')
     }
@@ -97,7 +102,7 @@ export class Points implements vscode.Disposable {
 export function toggleLogpoint(message?: '$time' | '$trace', at?: number): void {
   const editor = vscode.window.activeTextEditor
   if (!editor || editor.document.uri.scheme !== 'file' || !SCRIPT.test(editor.document.uri.fsPath)) {
-    void vscode.window.showInformationMessage(`Kunai: logpoints work in JavaScript and TypeScript files for now${editor ? `, not in ${path.basename(editor.document.uri.fsPath)}` : ''}.`)
+    void vscode.window.showInformationMessage(`Kunai: logpoints work in JavaScript, TypeScript and Python files${editor ? `, not in ${path.basename(editor.document.uri.fsPath)}` : ''}.`)
     return
   }
   const { uri } = editor.document

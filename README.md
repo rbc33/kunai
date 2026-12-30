@@ -37,7 +37,11 @@ Works with Python 3.8 or newer, in scripts, FastAPI, Flask, Django, gunicorn, mu
 - `requests`, `httpx`, `aiohttp` and `urllib`: status, time and JSON bodies (without the received body in `aiohttp`, `urllib` and streams).
 - Objects by their fields, without running properties. DataFrames and arrays by their size and first rows.
 
-Logpoints, coverage and predictive logging do not work in Python yet. Jupyter notebooks are not captured.
+Logpoints, timepoints, coverage and predictive logging work too, as described below. From Python 3.12, logpoints and predictive logging start and stop while the program runs, and cost nothing where you do not use them. Before 3.12 the program has to start again, and it runs much slower with them. Coverage always starts with the next run.
+
+![Logpoints in a port scanner that is running](media/python-logpoints.png)
+
+The value of a line is what it leaves in the variables, so a call whose result is not kept (`items.append(x)`) shows the variables that it uses. Jupyter notebooks are not captured.
 
 ## Map, watches and comparing
 
@@ -66,7 +70,7 @@ Logpoints, coverage and predictive logging do not work in Python yet. Jupyter no
 
 The first time, restart your program or reload the page. After that, logpoints come and go while it runs. A new message or condition needs the file to load again: save it, or reload.
 
-They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages of Vite, Next.js, webpack and plain scripts, with JavaScript, TypeScript, React, Vue and Svelte. Bun is not supported, and Next.js middleware is untested. Kunai adds the probes in memory while your code loads, and only while you use one of these. Programs under a debugger are left alone.
+They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages of Vite, Next.js, webpack and plain scripts, with JavaScript, TypeScript, React, Vue and Svelte. Bun is not supported, and Next.js middleware is untested. Kunai adds the probes in memory while your code loads, and only while you use one of these. Python code is not changed: Kunai uses `sys.monitoring`, or `sys.settrace` before 3.12. Programs under a debugger are left alone.
 
 ## AI agents (MCP)
 

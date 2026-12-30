@@ -30,6 +30,8 @@ export interface Session {
   kind: 'node' | 'browser'
   /** JavaScript if missing. A Python program is a "node" one in everything else. */
   language?: 'python'
+  /** Logpoints come and go without a restart, whatever it started with. */
+  live?: boolean
   name: string
   cwd?: string
   pid?: number
@@ -87,6 +89,8 @@ export interface Control {
   instrument: boolean
   /** Keep the values that are close to logs. */
   predict?: boolean
+  /** JavaScript always counts it, Python only if asked. */
+  coverage?: boolean
   points: Record<string, Point[]>
 }
 

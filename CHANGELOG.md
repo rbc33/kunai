@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Python: logpoints, with conditions and messages, timepoints and tracepoints. From Python 3.12 they come and go while the program runs, also in its main loop.
+- Python: coverage and predictive logging.
+- `get_nearby_values` and `get_coverage` for AI agents work with Python.
+
 ## 0.8.0
 
 Kunai now includes Python (3.8 or newer). Open a new terminal and run your program as usual.

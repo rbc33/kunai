@@ -304,6 +304,7 @@ def _servers():
         try:
             with open(os.path.join(folder, name), encoding="utf-8") as file:
                 data = json.load(file)
+            data["file"] = name
             depth = -1
             for root in data["folders"]:
                 for path in {os.path.normcase(root), os.path.normcase(os.path.realpath(root))}:
@@ -351,8 +352,10 @@ class Sender:
         self.count = 0
         self.session = None
 
-    def push(self, level, method, args, stack):
+    def push(self, level, method, args, stack, at=None):
         entry = {"level": level, "method": method, "args": args, "stack": stack, "time": int(time.time() * 1000)}
+        if at:
+            entry["at"] = at
         with self.lock:
             if len(self.entries) >= 500:
                 del self.entries[0]
@@ -389,12 +392,14 @@ class Sender:
                 with self.lock:
                     entries, self.entries = self.entries, []
                     dropped, self.dropped = self.dropped, 0
-                if not entries:
+                more = watcher.take()
+                if not entries and not more:
                     return
                 if self.session is None:
                     self.session = _describe()
                 self.count += 1
                 batch = {"id": "%s.%d" % (self.session["id"], self.count), "session": self.session, "entries": entries}
+                batch.update(more)
                 if dropped:
                     batch["dropped"] = dropped
                 body = _dumps(batch).encode()
@@ -426,6 +431,92 @@ class Sender:
 sender = Sender()
 
 
+class Watcher:
+    """Asks now and then what the editor wants, and brings it the coverage."""
+
+    def __init__(self):
+        self.probes = None
+        self.version = 0
+        self.changed = None
+        self.running = False
+        self.wake = None
+
+    def path(self):
+        return os.path.join(HOME, "servers", State.server["file"])
+
+    def look(self):
+        try:
+            changed = os.stat(self.path()).st_mtime_ns
+            if changed == self.changed:
+                return
+            self.changed = changed
+            servers = _servers()
+            if servers:
+                State.server = servers[0]
+                self.apply()
+        except OSError:
+            pass
+
+    def apply(self):
+        control = State.server.get("control") or {}
+        if control.get("version", 0) == self.version:
+            return
+        self.version = control.get("version", 0)
+        wanted = control.get("coverage") or control.get("predict") or any(p.lower().endswith((".py", ".pyw")) for p in control.get("points") or ())
+        if self.probes is None:
+            if not wanted:
+                return
+            self.probes = _load("kunai_probes").probes
+        self.probes.apply(control)
+
+    def take(self):
+        return self.probes.take() if self.probes is not None else {}
+
+    def start(self):
+        self.running = True
+        self.wake = _thread.allocate_lock()
+        self.wake.acquire()
+        try:
+            _spawn(self.work, (self.wake,))
+        except Exception:
+            self.running = False
+
+    def work(self, wake):
+        try:
+            while not wake.acquire(True, 0.3):
+                self.look()
+                if self.probes is not None and (self.probes.fresh or self.probes.uncovered):
+                    sender.flush()
+        except Exception:
+            if os.environ.get("KUNAI_DEBUG"):
+                raise
+        finally:
+            self.running = False
+
+    def pause(self):
+        if self.running:
+            self.wake.release()
+            end = _clock() + 1
+            while self.running and _clock() < end:
+                _sleep(0.0005)
+            _sleep(0.001)
+
+
+watcher = Watcher()
+
+
+def _load(name):
+    import _frozen_importlib_external
+
+    sys.modules.setdefault("kunai_hook", sys.modules[__name__])
+    spec = _frozen_importlib_external.PathFinder.find_spec(name, [HERE])
+    module = type(sys)(name)
+    module.__spec__, module.__loader__, module.__file__ = spec, spec.loader, spec.origin
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _describe():
     # Now and not at the start: only a running program knows its name.
     argv = list(getattr(sys, "argv", None) or [""])
@@ -447,6 +538,9 @@ def _describe():
         "key": "%s|py %s%s" % (START_DIR, " ".join(argv), kind),
         "kind": "node",
         "language": "python",
+        # Logpoints do not need a restart.
+        "live": sys.version_info >= (3, 12),
+        "instrumented": watcher.probes is not None,
         "name": name or "python",
         "cwd": START_DIR,
         "pid": os.getpid(),
@@ -579,6 +673,8 @@ def _patch_logging(module):
 
 
 def _patch_threading(module):
+    if watcher.probes is not None and watcher.probes.tracing:
+        module.settrace(watcher.probes.outside)
     before = getattr(module, "excepthook", None)
     if before is None:
         return
@@ -977,4 +1073,21 @@ def start():
 
     atexit.register(end)
     if hasattr(os, "register_at_fork"):
-        os.register_at_fork(before=sender.pause, after_in_child=sender.reset)
+
+        def before():
+            watcher.pause()
+            sender.pause()
+
+        def child():
+            sender.reset()
+            watcher.start()
+
+        os.register_at_fork(before=before, after_in_parent=watcher.start, after_in_child=child)
+    try:
+        watcher.apply()
+        if watcher.probes is not None and sys.version_info < (3, 12):
+            watcher.probes.trace()
+    except Exception:
+        if os.environ.get("KUNAI_DEBUG"):
+            raise
+    watcher.start()

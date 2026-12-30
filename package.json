@@ -2,7 +2,7 @@
   "name": "kunai",
   "displayName": "Kunai — inline console.log & Python print",
   "description": "Free and open source: console.log and print values, runtime errors and network requests next to the line that produced them. JavaScript, TypeScript and Python, zero config.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "rbc33",
   "license": "MIT",
   "repository": {

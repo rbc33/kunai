@@ -24,7 +24,7 @@ export function installRuntime(dist: string): { hook: string; mcp: string; pytho
   const home = kunaiHome()
   fs.mkdirSync(path.join(home, 'servers'), { recursive: true, mode: 0o700 })
   fs.mkdirSync(path.join(home, 'python'), { recursive: true, mode: 0o700 })
-  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs', 'loader.cjs', 'python/kunai_hook.py', 'python/sitecustomize.py']) {
+  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs', 'loader.cjs', 'python/kunai_hook.py', 'python/kunai_probes.py', 'python/sitecustomize.py']) {
     const data = fs.readFileSync(path.join(dist, name))
     const target = path.join(home, name)
     if (!fs.existsSync(target) || !fs.readFileSync(target).equals(data)) writeAtomic(target, data)
