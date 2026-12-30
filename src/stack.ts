@@ -9,6 +9,7 @@ export interface Frame {
 }
 
 const V8 = /^\s*at (?:async )?(?:(.*?) \()?(.+?):(\d+):(\d+)\)?$/
+const PYTHON = /^\s*File "(.+)", line (\d+), in (.+)$/
 const GECKO = /^(?:[^@]*@)?(.+?):(\d+):(\d+)$/
 
 const SKIP = /^(node:|internal\/|native|<anonymous>|\[|about:|rsc:|bun:)|\/__kunai\/|[\\/]\.kunai[\\/]|\/@vite\/|\/@react-refresh|\/@id\/|[\\/]node_modules[\\/]|\/_next\/.*node_modules/
@@ -20,6 +21,11 @@ const PROBE = /^(?:\w+\.)?\$k[0-9a-z]{4,8}$/
 export function parseStack(stack: string): Frame[] {
   const frames: Frame[] = []
   for (const line of stack.split('\n')) {
+    const python = PYTHON.exec(line)
+    if (python) {
+      frames.push({ name: python[3], url: python[1], line: Number(python[2]), column: 1 })
+      continue
+    }
     if (line.includes('eval at ') || line.includes('> eval')) continue
     const v8 = V8.exec(line)
     const gecko = v8 ? null : GECKO.exec(line.trim())

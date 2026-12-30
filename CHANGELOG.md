@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.0
+
+Kunai now includes Python (3.8 or newer). Open a new terminal and run your program as usual.
+
+- `print`, `logging`, `pprint`, Rich, Loguru, icecream and `click.echo`, next to their lines.
+- Uncaught errors, also in threads, FastAPI, Flask and Django, and tests that fail in pytest.
+- Requests of `requests`, `httpx`, `aiohttp` and `urllib`, with their JSON.
+- Dataclasses, Pydantic, attrs and SQLAlchemy objects by their fields, and pandas, Polars, NumPy and PyTorch by their size and first rows.
+- Logpoints, coverage and predictive logging are still for JavaScript and TypeScript only.
+
 ## 0.7.1
 
 - A request that your app repeats all the time, such as a status every second, has one row in Logs and Map. It no longer makes them redraw and flicker, or pushes out your other logs.

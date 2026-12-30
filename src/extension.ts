@@ -91,8 +91,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const env = context.environmentVariableCollection
     env.clear()
     if (config('injectTerminals')) {
-      env.description = 'Shows console.log values next to your code'
+      env.description = 'Shows console.log and print values next to your code'
       env.append('NODE_OPTIONS', ` --require ${quoteOption(hook)}`)
+      // Always with the separator: what is there before is not known. The hook repairs the case of nothing.
+      env.append('PYTHONPATH', path.delimiter + runtime.python)
       env.append('BUN_OPTIONS', ` --preload=${quoteOption(hook)}`)
     }
     inline.schedule()
@@ -107,7 +109,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   let offered = false
   async function offerCodeRunner(): Promise<void> {
     const language = vscode.window.activeTextEditor?.document.languageId ?? ''
-    if (offered || !/^(java|type)script/.test(language) || context.globalState.get('codeRunner.dismissed') || !codeRunner()) return
+    if (offered || !/^((java|type)script|python)/.test(language) || context.globalState.get('codeRunner.dismissed') || !codeRunner()) return
     offered = true
     const yes = 'Run in Terminal'
     const never = "Don't Ask Again"
@@ -210,7 +212,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     await vscode.window.showTextDocument(vscode.Uri.file(at.file), { selection: new vscode.Range(position, position), preserveFocus: true, preview: true })
   })
   command('copyShellSetup', () => {
-    const line = process.platform === 'win32' ? `$env:NODE_OPTIONS="$env:NODE_OPTIONS --require ${hook}"` : `export NODE_OPTIONS="$NODE_OPTIONS --require ${quoteOption(hook).replace(/"/g, '\\"')}"`
+    const line = process.platform === 'win32' ? `$env:NODE_OPTIONS="$env:NODE_OPTIONS --require ${hook}"; $env:PYTHONPATH="$env:PYTHONPATH;${runtime.python}"` : `export NODE_OPTIONS="$NODE_OPTIONS --require ${quoteOption(hook).replace(/"/g, '\\"')}" PYTHONPATH="\${PYTHONPATH:+$PYTHONPATH:}${runtime.python}"`
     return copy(line, 'Copied. Paste it in your terminal, or in ~/.zshrc to have it everywhere. It only acts in folders you have opened with Kunai.')
   })
   command('connectAgent', async () => {

@@ -136,7 +136,7 @@ export class LogMap implements vscode.TreeDataProvider<MapNode>, vscode.Disposab
       const change = trend(all)
       item.description = [node.watched ? path.basename(file) : '', change, times > 1 ? `×${times}` : ''].filter(Boolean).join(' · ')
       item.iconPath = new vscode.ThemeIcon(node.watched ? 'pinned' : last?.level === 'error' ? 'error' : last?.level === 'warn' ? 'warning' : last?.level === 'network' ? 'globe' : 'circle-small-filled', new vscode.ThemeColor(`kunai.${last?.level ?? 'log'}`))
-      if (last) item.tooltip = new vscode.MarkdownString().appendCodeblock(prettyLog(last).slice(0, 3000), 'javascript')
+      if (last) item.tooltip = new vscode.MarkdownString().appendCodeblock(prettyLog(last).slice(0, 3000), last.session.language ?? 'javascript')
       const position = new vscode.Position(line, 0)
       item.command = { command: 'vscode.open', title: 'Go to Source', arguments: [vscode.Uri.file(file), { selection: new vscode.Range(position, position), preserveFocus: true }] }
       return item

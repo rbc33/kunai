@@ -5,6 +5,7 @@
 !dist/loader.cjs
 !dist/client.js
 !dist/graph.js
+!dist/python/*.py
 
 !README.md
 !LICENSE

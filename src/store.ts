@@ -169,7 +169,7 @@ export class Store {
       }
       const added: Log[] = []
       for (const entry of batch.entries) {
-        const args = applyFormat(entry.args)
+        const args = session.language ? entry.args : applyFormat(entry.args)
         const placed = entry.at && this.resolver.workspaceFile(String(entry.at.file))
         const at = placed ? { file: placed, line: Number(entry.at!.line) - 1, column: 0 } : await locate(entry.stack)
         const point = placed ? Number(entry.at!.point) - 1 : undefined
@@ -303,7 +303,7 @@ export class Store {
 
   /** A program or page that runs without probes. */
   get uninstrumented(): boolean {
-    return [...this.sessions.values()].some((s) => !s.instrumented && (s.kind === 'browser' || !s.pid || isAlive(s.pid)))
+    return [...this.sessions.values()].some((s) => !s.instrumented && !s.language && (s.kind === 'browser' || !s.pid || isAlive(s.pid)))
   }
 
   forgetNear(): void {

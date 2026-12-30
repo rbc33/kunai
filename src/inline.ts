@@ -126,7 +126,7 @@ export class InlineValues implements vscode.Disposable {
       const compare = shown[i + 1] ? ` · [Compare](command:kunai.compare?${id} "Compare with the value before")` : ''
       const watch = i === 0 ? ` · [Watch](command:kunai.watch?${id} "Keep this line in the Map, or remove it")` : ''
       md.appendMarkdown(`${new Date(log.time).toLocaleTimeString()} · [Copy](command:kunai.copyValue?${id} "Copy value")${graph}${compare}${watch}\n`)
-      md.appendCodeblock(body.length > 4000 ? body.slice(0, 4000) + '\n…' : body, log.level === 'error' ? 'text' : 'javascript')
+      md.appendCodeblock(body.length > 4000 ? body.slice(0, 4000) + '\n…' : body, log.level === 'error' ? 'text' : log.session.language ?? 'javascript')
     }
     if (logs.length > shown.length) md.appendText(`${logs.length - shown.length} older values in the Kunai panel`)
     return md

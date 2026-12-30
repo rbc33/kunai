@@ -20,15 +20,16 @@ function writeAtomic(file: string, data: string | Buffer): void {
  * Copies the runtime to a path that survives updates. A `--require` of a missing file would break every Node program
  * of the terminals that are still open.
  */
-export function installRuntime(dist: string): { hook: string; mcp: string } {
+export function installRuntime(dist: string): { hook: string; mcp: string; python: string } {
   const home = kunaiHome()
   fs.mkdirSync(path.join(home, 'servers'), { recursive: true, mode: 0o700 })
-  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs', 'loader.cjs']) {
+  fs.mkdirSync(path.join(home, 'python'), { recursive: true, mode: 0o700 })
+  for (const name of ['hook.cjs', 'client.js', 'mcp.cjs', 'loader.cjs', 'python/kunai_hook.py', 'python/sitecustomize.py']) {
     const data = fs.readFileSync(path.join(dist, name))
     const target = path.join(home, name)
     if (!fs.existsSync(target) || !fs.readFileSync(target).equals(data)) writeAtomic(target, data)
   }
-  return { hook: path.join(home, 'hook.cjs'), mcp: path.join(home, 'mcp.cjs') }
+  return { hook: path.join(home, 'hook.cjs'), mcp: path.join(home, 'mcp.cjs'), python: path.join(home, 'python') }
 }
 
 function parseBatch(body: string): Batch | undefined {

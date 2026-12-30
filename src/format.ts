@@ -9,7 +9,17 @@ function quote(s: string): string {
   return q + s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t') + q
 }
 
-const named = (c: string, usual: string) => (c === usual ? '' : `${c} `)
+const named = (c: string, usual: string) => (c === usual || c === 'dict' ? '' : `${c} `)
+/** In a Python dict, a key is a string like any other. */
+const keyOf = (c: string, k: string) => (c === 'dict' ? quote(k) : key(k))
+
+/** What goes around the items of a list. */
+function brackets({ c, n }: { c: string; n: number }): [string, string] {
+  if (c === 'Array' || c === 'list') return ['[', ']']
+  if (c === 'tuple') return ['(', n === 1 ? ',)' : ')']
+  if (c === 'set') return ['{', '}']
+  return [`${c}(${n}) [`, ']']
+}
 
 /** One line, cut once it is longer than `max`. */
 export function inline(value: Value, max = 200, nested = false): string {
@@ -35,13 +45,13 @@ export function inline(value: Value, max = 200, nested = false): string {
     case 'error':
       return `${value.name}: ${value.m}`
     case 'array':
-      return `${value.c === 'Array' ? '' : `${value.c}(${value.n}) `}[${list(value.p, value.x, (v, room) => inline(v, room, true))}]`
+      return brackets(value)[0] + list(value.p, value.x, (v, room) => inline(v, room, true)) + brackets(value)[1]
     case 'set':
       return `Set(${value.n}) {${list(value.p, value.x, (v, room) => inline(v, room, true))}}`
     case 'map':
-      return `Map(${value.n}) {${list(value.p, value.x, ([k, v], room) => `${inline(k, room, true)} => ${inline(v, room, true)}`)}}`
+      return `${value.c === 'dict' ? '' : `${value.c ?? 'Map'}(${value.n}) `}{${list(value.p, value.x, ([k, v], room) => `${inline(k, room, true)}${value.c ? ':' : ' =>'} ${inline(v, room, true)}`)}}`
     case 'object':
-      return `${named(value.c, 'Object')}{${list(value.p, value.x, ([k, v], room) => `${key(k)}: ${inline(v, room, true)}`)}}`
+      return `${named(value.c, 'Object')}{${list(value.p, value.x, ([k, v], room) => `${keyOf(value.c, k)}: ${inline(v, room, true)}`)}}`
   }
 }
 
@@ -59,13 +69,13 @@ export function pretty(value: Value, indent = '', nested = false): string {
   const deeper = indent + '  '
   const rows: string[] =
     value.t === 'object'
-      ? value.p.map(([k, v]) => `${key(k)}: ${pretty(v, deeper, true)}`)
+      ? value.p.map(([k, v]) => `${keyOf(value.c, k)}: ${pretty(v, deeper, true)}`)
       : value.t === 'map'
-        ? value.p.map(([k, v]) => `${inline(k, 100, true)} => ${pretty(v, deeper, true)}`)
+        ? value.p.map(([k, v]) => `${inline(k, 100, true)}${value.c ? ':' : ' =>'} ${pretty(v, deeper, true)}`)
         : value.p.map((v) => pretty(v, deeper, true))
   if (value.x) rows.push(`… ${value.x} more`)
   const [open, close] =
-    value.t === 'object' ? [`${named(value.c, 'Object')}{`, '}'] : value.t === 'array' ? [value.c === 'Array' ? '[' : `${value.c}(${value.n}) [`, ']'] : value.t === 'map' ? [`Map(${value.n}) {`, '}'] : [`Set(${value.n}) {`, '}']
+    value.t === 'object' ? [`${named(value.c, 'Object')}{`, '}'] : value.t === 'array' ? brackets(value) : value.t === 'map' ? [value.c === 'dict' ? '{' : `${value.c ?? 'Map'}(${value.n}) {`, '}'] : [`Set(${value.n}) {`, '}']
   return `${open}\n${rows.map((r) => deeper + r).join(',\n')}\n${indent}${close}`
 }
 
@@ -156,7 +166,7 @@ export function expanded(value: Value, indent = '', nested = false): string {
   if (!items.length) return value.t === 'string' && !nested ? value.v : inline(value, 100000, true)
   const deeper = indent + '  '
   const list = value.t === 'array' || value.t === 'set'
-  const name = value.t === 'object' ? (value.c === 'Object' ? '' : `${value.c} `) : value.t === 'array' ? (value.c === 'Array' ? '' : `${value.c} `) : value.t === 'map' ? 'Map ' : 'Set '
+  const name = value.t === 'object' ? (/^(Object|dict)$/.test(value.c) ? '' : `${value.c} `) : value.t === 'array' ? (/^(Array|list)$/.test(value.c) ? '' : `${value.c} `) : value.t === 'map' ? (value.c === 'dict' ? '' : `${value.c ?? 'Map'} `) : 'Set '
   const rows = items.map(([k, v]) => `${deeper}${list && k !== '…' ? '' : `${k}: `}${expanded(v, deeper, true)},`)
   return `${name}${list ? '[' : '{'}\n${rows.join('\n')}\n${indent}${list ? ']' : '}'}`
 }

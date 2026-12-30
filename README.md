@@ -1,19 +1,19 @@
 # Kunai
 
-`console.log` values, runtime errors and network requests, next to the line that produced them. Free and open source, for VS Code, RSCode and other editors that run VS Code extensions.
+`console.log` and `print` values, runtime errors and network requests, next to the line that produced them. For JavaScript, TypeScript and Python. Free and open source, for VS Code, RSCode and other editors that run VS Code extensions.
 
 ![Inline values in the editor and the log panel](media/screenshot.png)
 
 ## Use it
 
 1. Install the extension and open your project.
-2. Open a **new** terminal in the editor and run your app as usual: `npm run dev`, `node server.js`, `npx vitest`…
+2. Open a **new** terminal in the editor and run your app as usual: `npm run dev`, `node server.js`, `python app.py`, `uvicorn main:app --reload`, `pytest`…
 
 There is nothing to configure, and nothing in your project or its `node_modules` is changed.
 
 - **External terminal (Ghostty, iTerm…)**: run *Kunai: Copy Setup Line for External Terminals* and paste the line, or add it to `~/.zshrc`. It only acts inside folders that you have opened with Kunai.
 - **Code Runner**: its programs are only seen in a terminal. Kunai offers to turn on `code-runner.runInTerminal`.
-- **PHP, WordPress, Python or static servers**: run *Kunai: Copy \<script> Tag* and put it first in `<head>`, on your machine only.
+- **Pages from PHP, WordPress, Django, Flask or static servers**: run *Kunai: Copy \<script> Tag* and put it first in `<head>`, on your machine only.
 
 ## What it shows
 
@@ -25,6 +25,19 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 - A panel with every log as a tree, with filter, pause and copy
 
 ![An object as a graph, with the changed values marked](media/graph.png)
+
+## Python
+
+![Values, a request and an error in a Python file](media/python.png)
+
+Works with Python 3.8 or newer, in scripts, FastAPI, Flask, Django, gunicorn, multiprocessing and pytest. Virtual environments need nothing installed.
+
+- `print`, `logging`, `pprint`, Rich, Loguru, icecream and `click.echo`. What libraries print or log by themselves is left out.
+- Uncaught errors, on the line that raised them: also in threads, in a request of a web server, and in a test that fails.
+- `requests`, `httpx`, `aiohttp` and `urllib`: status, time and JSON bodies (without the received body in `aiohttp`, `urllib` and streams).
+- Objects by their fields, without running properties. DataFrames and arrays by their size and first rows.
+
+Logpoints, coverage and predictive logging do not work in Python yet. Jupyter notebooks are not captured.
 
 ## Map, watches and comparing
 
@@ -76,11 +89,13 @@ The project has to be open in the editor. What an agent reads is sent to its AI 
 
 ## Tested with
 
-Node.js 22, Bun, tsx, Express, Vite (React, Vue and Svelte), Next.js 16 (Turbopack and webpack: server components, route handlers and client), webpack with every common `devtool`, Vitest and Jest. Other servers based on Node's `http` module should work too.
+Node.js 22, Bun, tsx, Express, Vite (React, Vue and Svelte), Next.js 16 (Turbopack and webpack: server components, route handlers and client), webpack with every common `devtool`, Vitest and Jest. Python 3.8 to 3.15 with the libraries above. Other servers based on Node's `http` module should work too.
 
 ## How it works
 
 New terminals get a `NODE_OPTIONS=--require ~/.kunai/hook.cjs`. The hook wraps `console` in each Node program and adds a small script to the HTML pages that its HTTP servers send. The editor reads the stack of each log and follows source maps to your file.
+
+For Python, `PYTHONPATH` gets `~/.kunai/python`. Its `sitecustomize` runs when Python starts, wraps `print` and the others, and then runs the one that your Python already had, if any.
 
 Kunai sends nothing out of your machine: the extension listens on `127.0.0.1` with a token, and has no telemetry.
 
@@ -92,6 +107,8 @@ Kunai sends nothing out of your machine: the extension listens on `127.0.0.1` wi
 - React hooks were tested with React 19 in Vite and Next.js, not with React Compiler or React Native.
 - While logpoints, coverage or predictive logging are on, the code that Node prints above an uncaught error includes Kunai's probes. The line is right.
 - Deno, Web Workers and service workers are not captured.
+- An error raised inside `print` or a request shows one more frame, of Kunai, in Python's traceback.
+- Python programs started with `-I`, `-E` or `-S` are not captured.
 - Getters are shown as `(getter)`, not run.
 
 ## Remove it

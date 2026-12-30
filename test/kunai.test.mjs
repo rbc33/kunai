@@ -616,5 +616,13 @@ test('a request that repeats is one, and is shown where it was asked for', async
   assert.equal(of('/clock').length, 0)
   await ws.run('node', ['main.mjs'])
   assert.equal(of('/clock').length, 0)
-  assert.ok(quiet > 0, `${loud} ${quiet}`)
+  // One more of the same does not draw everything again. Something new does.
+  const { session, args } = of('/status')[0]
+  const again = (id, extra) => ws.store.add({ id, session, entries: [{ level: 'network', method: 'fetch', args: [...args, ...extra], stack: `Error\n    at req (${path.join(ws.root, 'api.mjs')}:2:21)`, time: Date.now() }] })
+  loud = quiet = 0
+  await again('x1', [])
+  assert.deepEqual([loud, quiet], [0, 1])
+  ws.store.ignore = []
+  await ws.store.add({ id: 'x2', session, entries: [{ level: 'log', method: 'log', args: [{ t: 'string', v: 'new' }], stack: `Error\n    at ${path.join(ws.root, 'main.mjs')}:7:1`, time: Date.now() }] })
+  assert.deepEqual([loud, quiet], [1, 1])
 })

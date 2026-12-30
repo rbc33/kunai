@@ -1,4 +1,4 @@
-/** A serialized JavaScript value. `p` holds children and `x` how many more were left out. */
+/** A serialized value. `p` holds children and `x` how many more were left out. Python's have their own class names. */
 export type Value =
   | { t: 'string'; v: string; x?: number }
   | { t: 'prim'; v: string }
@@ -6,7 +6,7 @@ export type Value =
   | { t: 'text'; v: string }
   | { t: 'object'; c: string; p: [string, Value][]; x?: number }
   | { t: 'array'; c: string; n: number; p: Value[]; x?: number }
-  | { t: 'map'; n: number; p: [Value, Value][]; x?: number }
+  | { t: 'map'; c?: string; n: number; p: [Value, Value][]; x?: number }
   | { t: 'set'; n: number; p: Value[]; x?: number }
   | { t: 'error'; name: string; m: string; stack: string; p: [string, Value][] }
 
@@ -28,6 +28,8 @@ export interface Session {
   /** The same program or tab across restarts and reloads. */
   key: string
   kind: 'node' | 'browser'
+  /** JavaScript if missing. A Python program is a "node" one in everything else. */
+  language?: 'python'
   name: string
   cwd?: string
   pid?: number

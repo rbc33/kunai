@@ -92,7 +92,7 @@ const pathOf = (parent: string, name: string) => parent + SEP + name
 
 function title(v: Value): string {
   if (v.t === 'array') return `${v.c}(${v.n})`
-  if (v.t === 'map') return `Map(${v.n})`
+  if (v.t === 'map') return `${v.c ?? 'Map'}(${v.n})`
   if (v.t === 'set') return `Set(${v.n})`
   if (v.t === 'error') return `${v.name}: ${v.m}`
   return v.t === 'object' ? v.c : v.t

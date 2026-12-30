@@ -191,7 +191,7 @@ export class Resolver {
     }
     const file = url.startsWith('file:') ? fileURLToPath(url) : url
     if (!path.isAbsolute(file)) return undefined
-    const script = this.readScript(file)
+    const script = origin.session.language ? undefined : this.readScript(file)
     if (script?.map) return this.trace(script, frame, origin)
     return this.at(this.inWorkspace(file), frame.line, frame.column)
   }
@@ -385,7 +385,7 @@ export class Resolver {
 
   private inWorkspace(file: string): string | undefined {
     const normal = path.normalize(file)
-    if (/[\\/]node_modules[\\/]/.test(normal)) return undefined
+    if (/[\\/](node_modules|site-packages)[\\/]/.test(normal)) return undefined
     for (const { given, real } of this.roots) {
       for (const root of [given, real]) {
         if (!normal.startsWith(root.endsWith(path.sep) ? root : root + path.sep)) continue

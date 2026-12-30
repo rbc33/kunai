@@ -97,7 +97,7 @@ export class Points implements vscode.Disposable {
 export function toggleLogpoint(message?: '$time' | '$trace', at?: number): void {
   const editor = vscode.window.activeTextEditor
   if (!editor || editor.document.uri.scheme !== 'file' || !SCRIPT.test(editor.document.uri.fsPath)) {
-    void vscode.window.showInformationMessage(`Kunai: logpoints work in JavaScript and TypeScript files${editor ? `, not in ${path.basename(editor.document.uri.fsPath)}` : ''}.`)
+    void vscode.window.showInformationMessage(`Kunai: logpoints work in JavaScript and TypeScript files for now${editor ? `, not in ${path.basename(editor.document.uri.fsPath)}` : ''}.`)
     return
   }
   const { uri } = editor.document

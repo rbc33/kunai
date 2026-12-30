@@ -22,6 +22,8 @@ const ignoreList = {
   },
 }
 
+fs.cpSync('src/python', 'dist/python', { recursive: true, filter: (f) => !f.includes('__pycache__') })
+
 const builds = [
   { ...common, entryPoints: ['src/extension.ts'], outfile: 'dist/extension.js', platform: 'node', format: 'cjs', target: 'node18', external: ['vscode'], mainFields: ['module', 'main'], minify: !watch },
   { ...common, entryPoints: ['src/runtime/hook.ts'], outfile: 'dist/hook.cjs', platform: 'node', format: 'cjs', target: 'node14' },
