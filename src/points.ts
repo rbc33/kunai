@@ -8,6 +8,7 @@ const SCRIPT = /\.([cm]?[jt]sx?|vue|svelte)$/i
 /** Turns the editor's breakpoints into logpoints, and draws the coverage. */
 export class Points implements vscode.Disposable {
   coverage = false
+  predict = false
   enabled = true
   control: Control = { version: 0, instrument: false, points: {} }
   private readonly disposables: vscode.Disposable[] = []
@@ -39,15 +40,17 @@ export class Points implements vscode.Disposable {
         ;(points[uri.fsPath] ??= []).push({ line: range.start.line + 1, message: b.logMessage || undefined, condition: b.condition || undefined })
       }
     }
-    const instrument = this.enabled && (this.coverage || count > 0)
+    const instrument = this.enabled && (this.coverage || this.predict || count > 0)
     const was = this.control
-    if (instrument === was.instrument && JSON.stringify(points) === JSON.stringify(was.points)) return this.schedule()
-    this.control = { version: Date.now(), instrument, points }
+    const predict = this.enabled && this.predict
+    if (!predict) this.store.forgetNear()
+    if (instrument === was.instrument && predict === !!was.predict && JSON.stringify(points) === JSON.stringify(was.points)) return this.schedule()
+    this.control = { version: Date.now(), instrument, predict, points }
     this.onControl(this.control)
     this.store.keepPoints((file, line) => !!points[file]?.some((p) => p.line === line + 1))
     if (instrument && !was.instrument && was.version && this.store.uninstrumented && !this.told) {
       this.told = true
-      void vscode.window.showInformationMessage('Kunai: logpoints and coverage start with the next run. Restart your program, and reload the page.')
+      void vscode.window.showInformationMessage('Kunai: this starts with the next run. Restart your program, and reload the page.')
     }
     this.schedule()
   }
@@ -91,14 +94,14 @@ export class Points implements vscode.Disposable {
 }
 
 /** Adds or removes a logpoint on the lines of the cursors, also where the editor knows no debugger. */
-export function toggleLogpoint(message?: '$time' | '$trace'): void {
+export function toggleLogpoint(message?: '$time' | '$trace', at?: number): void {
   const editor = vscode.window.activeTextEditor
   if (!editor || editor.document.uri.scheme !== 'file' || !SCRIPT.test(editor.document.uri.fsPath)) {
     void vscode.window.showInformationMessage(`Kunai: logpoints work in JavaScript and TypeScript files${editor ? `, not in ${path.basename(editor.document.uri.fsPath)}` : ''}.`)
     return
   }
   const { uri } = editor.document
-  for (const line of new Set(editor.selections.map((s) => s.active.line))) {
+  for (const line of at === undefined ? new Set(editor.selections.map((s) => s.active.line)) : [at]) {
     const here = vscode.debug.breakpoints.filter((b) => b instanceof vscode.SourceBreakpoint && b.location.uri.fsPath === uri.fsPath && b.location.range.start.line === line)
     // The same kind again takes it away, another kind takes its place.
     const same = here.some((b) => !message || b.logMessage === message)

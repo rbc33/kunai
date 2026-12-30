@@ -45,9 +45,15 @@ There is nothing to configure, and nothing in your project or its `node_modules`
 
 **Coverage.** Run *Kunai: Toggle Coverage*. Green lines have run, red ones have not, and half-filled ones ran partly.
 
+**React hooks.** Put a logpoint on `useEffect`, `useMemo`, `useCallback`, `useLayoutEffect` or a hook of yours such as `useDebouncedEffect`, on its first line or on the one with the dependencies. It tells what made it run: `↻ useMemo · count 2 → 3`. An object or a function that is made again in every render, the usual reason for an effect that runs too often, is shown as *a new object with the same content*.
+
+**Predictive logging.** Run *Kunai: Toggle Predictive Logging*. In the functions where you log something, or have a logpoint, Kunai also keeps the arguments, variables, conditions and results of the other lines. A ⚑ marks them, and hovering over it shows the last values. *Log this line* turns one into a logpoint.
+
+![Flags on the lines around a log, and why two hooks ran](media/predictive.png)
+
 The first time, restart your program or reload the page. After that, logpoints come and go while it runs. A new message or condition needs the file to load again: save it, or reload.
 
-They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages of Vite, Next.js, webpack and plain scripts, with JavaScript, TypeScript, React, Vue and Svelte. Bun is not supported, and Next.js middleware is untested. Kunai adds the probes in memory while your code loads, and only while you use one of the two. Programs under a debugger are left alone.
+They work in Node.js 22.15 or newer (older versions: CommonJS only), and in pages of Vite, Next.js, webpack and plain scripts, with JavaScript, TypeScript, React, Vue and Svelte. Bun is not supported, and Next.js middleware is untested. Kunai adds the probes in memory while your code loads, and only while you use one of these. Programs under a debugger are left alone.
 
 ## AI agents (MCP)
 
@@ -62,6 +68,7 @@ claude mcp add --scope user kunai -- node ~/.kunai/mcp.cjs
 | `get_logs` | Lists logs, errors and requests, by level, file, line or text |
 | `get_value` | A complete value, or a part of it such as `items[0].price` |
 | `wait_for_logs` | Waits for a log, to check a change right after making it |
+| `get_nearby_values` | What predictive logging saw around the logs of a file |
 | `get_coverage` | Which lines of a file ran, and which never did |
 | `clear_logs` | Empties the list |
 
@@ -81,7 +88,9 @@ Kunai sends nothing out of your machine: the extension listens on `127.0.0.1` wi
 
 - Servers over HTTP/2 (such as Vite with `https`) do not get the script automatically: use the `<script>` tag.
 - Requests of Node's `http` module, which axios uses on servers, are not shown. `fetch` is.
-- While logpoints or coverage are on, the code that Node prints above an uncaught error includes Kunai's probes. The line is right.
+- Predictive logging slows down code that runs many thousands of times per second. In such code, objects may be shown from an earlier run, and the hover says which one.
+- React hooks were tested with React 19 in Vite and Next.js, not with React Compiler or React Native.
+- While logpoints, coverage or predictive logging are on, the code that Node prints above an uncaught error includes Kunai's probes. The line is right.
 - Deno, Web Workers and service workers are not captured.
 - Getters are shown as `(getter)`, not run.
 

@@ -80,10 +80,13 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     inline.maxLength = config('inline.maxLength')
     store.preserve = config('preserveLogs')
     store.max = config('maxLogs')
+    store.ignore = config<string[]>('ignoreRequests')
+    store.dropIgnored()
     tree.timeFormat = config<TimeFormat>('timeFormat')
     tree.refresh()
     points.enabled = config('logpoints.enabled')
     points.coverage = config('coverage.enabled')
+    points.predict = config('predictive.enabled')
     points.update()
     const env = context.environmentVariableCollection
     env.clear()
@@ -178,6 +181,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     const before = typeof target === 'number' ? compare.before(log)[0] : undefined
     return before ? compare.show(before, log) : compare.pick(log)
   })
+  command('ignoreRequest', async (target: Target) => {
+    const url = logOf(target)?.request?.replace(/^\S+ /, '')
+    if (!url || store.ignore.includes(url)) return
+    await vscode.workspace.getConfiguration('kunai').update('ignoreRequests', [...store.ignore, url], vscode.ConfigurationTarget.Workspace)
+    vscode.window.setStatusBarMessage(`Kunai: ${url} is left out. Setting: kunai.ignoreRequests`, 5000)
+  })
   command('watch', (target?: Target) => {
     const place = target === undefined ? cursor() : typeof target === 'object' && 'place' in target ? target.place : logOf(target)?.at
     if (!place) return
@@ -214,13 +223,18 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     ], { title: 'Let an AI agent read the logs and errors of your app' })
     if (picked) await copy(picked.text, picked.note)
   })
-  command('toggleLogpoint', () => toggleLogpoint())
+  command('toggleLogpoint', (line?: unknown) => toggleLogpoint(undefined, typeof line === 'number' ? line : undefined))
   command('toggleTimepoint', () => toggleLogpoint('$time'))
   command('toggleTracepoint', () => toggleLogpoint('$trace'))
   command('toggleCoverage', async () => {
     const on = !points.coverage
     await vscode.workspace.getConfiguration('kunai').update('coverage.enabled', on, vscode.ConfigurationTarget.Global)
     vscode.window.setStatusBarMessage(`Kunai: coverage ${on ? 'on' : 'off'}`, 3000)
+  })
+  command('togglePredictive', async () => {
+    const on = !points.predict
+    await vscode.workspace.getConfiguration('kunai').update('predictive.enabled', on, vscode.ConfigurationTarget.Global)
+    vscode.window.setStatusBarMessage(`Kunai: predictive logging ${on ? 'on' : 'off'}`, 3000)
   })
   command('copyScriptTag', () => {
     if (!server) return vscode.window.showWarningMessage('Kunai needs an open folder.')
@@ -240,6 +254,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
       { label: '$(diff) Compare the value of this line with…', run: 'kunai.compare' },
       { label: '$(history) Change how times are shown', run: 'kunai.timeFormat' },
       { label: points.coverage ? '$(shield) Hide coverage' : '$(shield) Show coverage', run: 'kunai.toggleCoverage' },
+      { label: `$(lightbulb) ${points.predict ? 'Hide' : 'Show'} the values around logs (predictive)`, run: 'kunai.togglePredictive' },
       { label: '$(terminal) Copy setup line for external terminals', run: 'kunai.copyShellSetup' },
       { label: '$(hubot) Connect an AI agent (MCP)', run: 'kunai.connectAgent' },
       { label: '$(code) Copy <script> tag', run: 'kunai.copyScriptTag' },

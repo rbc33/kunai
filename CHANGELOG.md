@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.1
+
+- A request that your app repeats all the time, such as a status every second, has one row in Logs and Map. It no longer makes them redraw and flicker, or pushes out your other logs.
+- Requests are also shown on the lines that asked for them, not only in the shared function that calls `fetch`.
+- The Map has one row for each request of a shared function.
+- *Ignore Requests to This URL*, in the menu of a request, and the setting `kunai.ignoreRequests`.
+
+## 0.7.0
+
+- Predictive logging: a ⚑ marks the lines around your logs whose values were also seen (arguments, variables, conditions and results). Hover over it to read them, without another `console.log`. Turn it on with *Kunai: Toggle Predictive Logging*.
+- React hooks: a logpoint on `useEffect`, `useMemo`, `useCallback` and similar hooks tells which dependency made it run, and warns when an object or a function is new but has the same content.
+- `get_nearby_values` for AI agents.
+- Vue's elements are shown as `<button> {…props}`, and logging one no longer makes Vue warn.
+
 ## 0.6.0
 
 - Logpoints and coverage in Next.js (Turbopack and webpack: pages, server components and route handlers) and in webpack pages with every common `devtool`.

@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { children, inlineLog, pretty, prettyLog } from './format'
+import { children, inlineLog, pretty, prettyArgs, prettyLog } from './format'
 import type { Value } from './protocol'
 import type { Step } from './resolver'
 import type { Log, Store } from './store'
@@ -27,6 +27,8 @@ export class Queries {
         return this.value(args)
       case 'get_coverage':
         return this.coverage(args)
+      case 'get_nearby_values':
+        return this.near(args)
       case 'wait_for_logs':
         return this.wait(args)
       case 'clear_logs': {
@@ -53,7 +55,7 @@ export class Queries {
     const search = typeof args.search === 'string' ? args.search.toLowerCase() : ''
     const after = args.after === undefined ? 0 : Number(args.after)
     return (log) => {
-      if (log.id <= after || (level && log.level !== level)) return false
+      if ((log.latest ?? log.id) <= after || (level && log.level !== level)) return false
       if (file && !(log.at && (log.at.file === file || log.at.file.endsWith(path.sep + file)))) return false
       if (line !== undefined && log.at?.line !== line - 1) return false
       return !search || prettyLog(log).toLowerCase().includes(search)
@@ -85,7 +87,7 @@ export class Queries {
   }
 
   private newest(): number {
-    return this.store.logs[this.store.logs.length - 1]?.id ?? 0
+    return this.store.logs.reduce((n, l) => Math.max(n, l.latest ?? l.id), 0)
   }
 
   private logs(args: Args): Answer {
@@ -124,6 +126,21 @@ export class Queries {
       if (value) return { text: cut(pretty(value)) }
     }
     return fail(`#${log.id} has nothing at "${args.path}".${options.length ? ` Keys there: ${options.slice(0, 40).join(', ')}` : ''}`)
+  }
+
+  private near(args: Args): Answer {
+    const files = this.store.filesWithNear().filter((f) => this.store.nearValues(f).size)
+    const file = files.find((f) => f === args.file || f.endsWith(path.sep + path.normalize(String(args.file)).replace(/^\.[\\/]/, '')))
+    if (!file) return fail(`No nearby values in ${args.file}. ${files.length ? `There are in: ${files.slice(0, 50).map((f) => this.name(f)).join(', ')}` : 'The user has to turn them on (Kunai: Toggle Predictive Logging) and restart the program, or reload the page. They exist only in functions that call console or have a logpoint.'}`)
+    const line = args.line === undefined ? undefined : Number(args.line) - 1
+    const rows = [...this.store.nearValues(file)].filter(([l]) => line === undefined || l === line).sort((a, b) => a[0] - b[0]).flatMap(([l, all]) =>
+      all.map(({ values, count }) => {
+        const shown = line === undefined ? values.slice(-1) : values
+        const text = shown.map(([run, v]) => `${run < count || shown.length > 1 ? `(run ${run} of ${count}) ` : ''}${line === undefined ? inlineLog({ method: 'log', args: v }, 300) : prettyArgs(v)}`)
+        return `${l + 1}: ${text.join('\n    ')}`
+      }),
+    )
+    return rows.length ? { text: cut(`${this.name(file)}\n${rows.join('\n')}`) } : fail(`No nearby value on line ${args.line} of ${this.name(file)}.`)
   }
 
   private coverage(args: Args): Answer {

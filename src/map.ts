@@ -3,20 +3,26 @@ import * as vscode from 'vscode'
 import { inlineLog, prettyLog, trend } from './format'
 import type { Log, Store } from './store'
 import { mover } from './store'
-import type { LogTree, Node } from './tree'
+import { SLOW, type LogTree, type Node } from './tree'
 
 interface Place {
   file: string
   line: number
+  /** One of the requests of a line that makes several. */
+  request?: string
 }
 export type MapNode = { group: 'watch' } | { file: string } | { place: Place; watched: boolean } | { inner: Node }
 
 const MAX_HISTORY = 50
+const id = (n: { place: Place; watched: boolean }) => `${n.watched ? 'watch' : 'place'}:${n.place.file}:${n.place.line}:${n.place.request ?? ''}`
 const same = (a: Place, b: Place) => a.file === b.file && a.line === b.line
 
 /** The Map: every line that logged, by file, with its last value and how it got there. Watched lines come first. */
 export class LogMap implements vscode.TreeDataProvider<MapNode>, vscode.Disposable {
-  private readonly emitter = new vscode.EventEmitter<void>()
+  private readonly emitter = new vscode.EventEmitter<MapNode[] | undefined>()
+  /** The rows that are shown, always the same object for a line. */
+  private readonly rows = new Map<string, MapNode & { place: Place }>()
+  private slow: ReturnType<typeof setTimeout> | undefined
   readonly onDidChangeTreeData = this.emitter.event
   private readonly view: vscode.TreeView<MapNode>
   private readonly unsubscribe: () => void
@@ -26,13 +32,29 @@ export class LogMap implements vscode.TreeDataProvider<MapNode>, vscode.Disposab
   constructor(private readonly store: Store, private readonly logs: LogTree, private readonly memory: vscode.Memento) {
     this.watches = memory.get<Place[]>('watches', [])
     this.view = vscode.window.createTreeView('kunai.map', { treeDataProvider: this })
-    this.unsubscribe = store.onChange(() => this.schedule())
+    this.unsubscribe = store.onChange((quiet) => (quiet ? this.scheduleSlow() : this.schedule()))
+  }
+
+  /** Only the lines with requests that repeat, and not each time. */
+  private scheduleSlow(): void {
+    this.slow ??= setTimeout(() => {
+      this.slow = undefined
+      const rows = this.timer ? [] : [...this.rows.values()].filter((r) => this.at(r.place).some((l) => this.store.polling(l)))
+      if (rows.length) this.emitter.fire(rows)
+    }, SLOW)
+  }
+
+  private row(place: Place, watched: boolean): MapNode {
+    const key = id({ place, watched })
+    let row = this.rows.get(key)
+    if (!row) this.rows.set(key, (row = { place, watched }))
+    return row
   }
 
   private schedule(): void {
     this.timer ??= setTimeout(() => {
       this.timer = undefined
-      this.emitter.fire()
+      this.emitter.fire(undefined)
     }, 150)
   }
 
@@ -61,18 +83,26 @@ export class LogMap implements vscode.TreeDataProvider<MapNode>, vscode.Disposab
   }
 
   private at(place: Place): Log[] {
-    return this.store.logs.filter((l) => l.at && same(l.at, place))
+    return this.store.logs.filter((l) => l.at && same(l.at, place) && (!place.request || l.request === place.request))
   }
 
   getChildren(node?: MapNode): MapNode[] {
     if (!node) {
+      this.rows.clear()
       const files = [...new Set(this.store.logs.flatMap((l) => (l.at ? [l.at.file] : [])))].sort()
       return [...(this.watches.length ? [{ group: 'watch' as const }] : []), ...files.map((file) => ({ file }))]
     }
-    if ('group' in node) return this.watches.map((place) => ({ place, watched: true }))
+    if ('group' in node) return this.watches.map((place) => this.row(place, true))
     if ('file' in node) {
       const lines = new Set(this.store.logs.flatMap((l) => (l.at?.file === node.file ? [l.at.line] : [])))
-      return [...lines].sort((a, b) => a - b).map((line) => ({ place: { file: node.file, line }, watched: false }))
+      return [...lines].sort((a, b) => a - b).flatMap((line) => {
+        const place = { file: node.file, line }
+        const all = this.at(place)
+        const requests = [...new Set(all.flatMap((l) => l.request ?? []))]
+        // A shared function that makes every request: each one has its row.
+        if (requests.length < 2) return [this.row(place, false)]
+        return [...(all.some((l) => !l.request) ? [this.row(place, false)] : []), ...requests.map((request) => this.row({ ...place, request }, false))]
+      })
     }
     if ('place' in node) return this.at(node.place).slice(-MAX_HISTORY).reverse().map((log) => ({ inner: { log, times: 1 } }))
     return this.logs.getChildren(node.inner).map((inner) => ({ inner }))
@@ -99,11 +129,12 @@ export class LogMap implements vscode.TreeDataProvider<MapNode>, vscode.Disposab
       const { file, line } = node.place
       const all = this.at(node.place)
       const last = all[all.length - 1]
+      const times = all.reduce((n, l) => n + (l.times ?? 1), 0)
       const item = new vscode.TreeItem(`${line + 1}  ${last ? inlineLog(last, 200) || "''" : 'no value yet'}`, all.length > 1 || last ? Collapsed : None)
-      item.id = `${node.watched ? 'watch' : 'place'}:${file}:${line}`
+      item.id = id(node)
       item.contextValue = this.watches.some((w) => same(w, node.place)) ? 'place-watched' : 'place'
       const change = trend(all)
-      item.description = [node.watched ? path.basename(file) : '', change, all.length > 1 ? `×${all.length}` : ''].filter(Boolean).join(' · ')
+      item.description = [node.watched ? path.basename(file) : '', change, times > 1 ? `×${times}` : ''].filter(Boolean).join(' · ')
       item.iconPath = new vscode.ThemeIcon(node.watched ? 'pinned' : last?.level === 'error' ? 'error' : last?.level === 'warn' ? 'warning' : last?.level === 'network' ? 'globe' : 'circle-small-filled', new vscode.ThemeColor(`kunai.${last?.level ?? 'log'}`))
       if (last) item.tooltip = new vscode.MarkdownString().appendCodeblock(prettyLog(last).slice(0, 3000), 'javascript')
       const position = new vscode.Position(line, 0)
@@ -119,6 +150,7 @@ export class LogMap implements vscode.TreeDataProvider<MapNode>, vscode.Disposab
 
   dispose(): void {
     clearTimeout(this.timer)
+    clearTimeout(this.slow)
     this.unsubscribe()
     this.view.dispose()
     this.emitter.dispose()

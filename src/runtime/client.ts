@@ -92,7 +92,8 @@ import { Evals } from './turbopack'
   const sendCoverage = () => {
     timer = undefined
     const coverage = probes.take()
-    if (coverage.length) post({ id: random(), session, entries: [], coverage })
+    const hints = probes.takeHints()
+    if (coverage.length || hints.length) post({ id: random(), session, entries: [], coverage, hints })
   }
   const probes = new Probes(send, () => {
     timer ??= later(sendCoverage, 300)

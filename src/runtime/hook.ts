@@ -105,8 +105,8 @@ function main(): void {
   const shortLived = threadId > 0 || (!!process.send && /[\\/]node_modules[\\/]/.test(program))
   let sent = 0
   const evals = new Evals()
-  const deliverBatch = (entries: RawEntry[], dropped?: number, coverage?: Batch['coverage']) => {
-    const batch: Batch = { id: `${sessionId}.${sent++}`, session: describe(), entries, dropped, coverage }
+  const deliverBatch = (entries: RawEntry[], dropped?: number, coverage?: Batch['coverage'], hints?: Batch['hints']) => {
+    const batch: Batch = { id: `${sessionId}.${sent++}`, session: describe(), entries, dropped, coverage, hints }
     if (entries.some((e) => EVAL_BUNDLE.test(e.stack))) {
       batch.scripts = Object.keys(require.cache).filter((f) => f.startsWith(cwd) && !/[\\/]node_modules[\\/]/.test(f)).slice(-500)
     }
@@ -123,7 +123,8 @@ function main(): void {
   const sendCoverage = () => {
     coverageTimer = undefined
     const coverage = probes.take()
-    if (coverage.length) deliverBatch([], undefined, coverage)
+    const hints = probes.takeHints()
+    if (coverage.length || hints.length) deliverBatch([], undefined, coverage, hints)
   }
   const probes = new Probes(send, () => {
     if (coverageTimer) return

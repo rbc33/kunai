@@ -15,6 +15,26 @@ const MAX_SIZE = 20 * 1024 * 1024
 const ELSEWHERE = /^(evaluate|evaluateHandle|evaluateAll|evaluateOnNewDocument|\$eval|\$\$eval|waitForFunction|addInitScript|executeScript|executeAsyncScript|pageFunction)$/
 const FOREIGN = /^(worklet|use workflow|use step)$/
 const MARK = '/*kunai*/'
+/** Hooks that take a function and its dependencies. Others may do something else with an array. */
+const HOOKS = /^use(?:Effect|LayoutEffect|InsertionEffect|Memo|Callback|ImperativeHandle)$/
+const CUSTOM_HOOKS = /^use[A-Z]\w*(?:Effect|Memo|Callback)$/
+
+/** The name of a called function, also as bundlers write it: (0, react.useMemo)(…). */
+function calleeName(node: Any): string {
+  if (node.type === 'SequenceExpression') return calleeName(node.expressions[node.expressions.length - 1])
+  if (node.type === 'Identifier') return node.name
+  if (node.type !== 'MemberExpression') return ''
+  return node.computed ? String(node.property.value ?? '') : node.property.name ?? ''
+}
+
+/** The dependencies of a call to a React hook. */
+function hookDeps(node: Any): { name: string; deps: Any } | undefined {
+  if (node?.type !== 'CallExpression' || node.optional || node.arguments.length < 2) return undefined
+  const name = calleeName(node.callee)
+  const deps = node.arguments[node.arguments.length - 1]
+  if (deps.type === 'SpreadElement' || isFunction(deps)) return undefined
+  return HOOKS.test(name) || (CUSTOM_HOOKS.test(name) && deps.type === 'ArrayExpression' && isFunction(node.arguments[node.arguments.length - 2])) ? { name, deps } : undefined
+}
 
 export interface Input {
   code: string
@@ -151,7 +171,7 @@ export class Instrumenter {
     }
 
     const id = '$k' + hash(name)
-    const table: ProbeTable = { f: [], l: [], t: {}, g: [] }
+    const table: ProbeTable = { f: [], l: [], t: {}, g: [], k: [], x: [], b: [], h: [] }
     // Text to insert. At one place, what closes comes before what opens.
     const opens = new Map<number, string>()
     const closes = new Map<number, string>()
@@ -164,11 +184,37 @@ export class Instrumenter {
       const i = table.f.indexOf(file)
       return i >= 0 ? i : table.f.push(file) - 1
     }
+    const texts = new Map<string, string[]>()
+    const written = ({ file, line }: Place): string => {
+      if (!texts.has(file)) {
+        let text = ''
+        try {
+          text = fs.readFileSync(file, 'utf8')
+        } catch {}
+        texts.set(file, text.split('\n'))
+      }
+      return texts.get(file)![line - 1] ?? ''
+    }
+    /** Whether the statement that is being visited is not in the source. */
+    let added = false
+    const isAdded = (node: Any): boolean => {
+      const inner = node.declaration ?? node
+      // "use client", below the helpers of a bundler.
+      if (inner.type === 'ExpressionStatement' && inner.expression.type === 'Literal') return true
+      const first = inner.type === 'VariableDeclaration' ? patternNames(inner.declarations[0].id)[0] : inner.type === 'ExpressionStatement' ? /^[\w$]+/.exec(code.slice(inner.start, inner.start + 80))?.[0] : undefined
+      const at = first && (place(inner.start) ?? place(inner.start, LEAST_UPPER_BOUND))
+      if (!at) return false
+      const text = written(at)
+      if (/^\s*import\b(?!\s*[.(])/.test(text)) return true
+      // A pattern of several lines has its names further down.
+      return !(inner.declarations && inner.declarations[0].id.type !== 'Identifier' && /[{[]\s*$/.test(text)) && !text.split(/[^\w$]+/).includes(first)
+    }
     const probe = (node: Any, label = ''): number => {
       const from = place(node.start) ?? place(node.start, LEAST_UPPER_BOUND)
       if (!from) return -1
       const to = place(Math.max(node.start, node.end - 1))
       const i = table.l.push([fileIndex(from.file), from.line, to && to.file === from.file ? Math.max(from.line, to.line) : from.line]) - 1
+      if (added) table.x.push(i)
       if (label) table.t[i] = label
       return i
     }
@@ -186,12 +232,20 @@ export class Instrumenter {
       if (to > from && a && b && a.file === b.file) table.g.push([fileIndex(a.file), a.line, b.line, from, to])
     }
 
+    /** The probe of the statement that is being visited. */
+    let current = -1
     const visitFunction = (node: Any, name = '') => {
+      const outer = current
+      probeFunction(node, name)
+      current = outer
+    }
+    const probeFunction = (node: Any, name: string) => {
       const from = table.l.length
       if (node.body.type === 'BlockStatement') {
         const directives = node.body.body.filter((s: Any) => s.directive)
         if (directives.some((d: Any) => FOREIGN.test(d.directive))) return
         const i = probe({ start: node.start, end: node.start + 1 }, node.id?.name || name ? `${node.id?.name || name}()` : 'called')
+        if (i >= 0) current = i
         const at = directives.length ? directives[directives.length - 1].end : node.body.start + 1
         if (i >= 0) {
           const params = names(node.params.flatMap((p: Any) => patternNames(p)))
@@ -204,6 +258,7 @@ export class Instrumenter {
         for (const p of node.params) visit(p)
         const i = probe(node.body)
         if (i >= 0) {
+          current = i
           table.t[i] = 'returns'
           open(node.body.start, `${id}r(${i},(`)
           close(node.body.end, '))')
@@ -231,6 +286,14 @@ export class Instrumenter {
     }
 
     const visitStatement = (node: Any) => {
+      const outer = current
+      const was = added
+      added ||= isAdded(node)
+      probeStatement(node)
+      current = outer
+      added = was
+    }
+    const probeStatement = (node: Any) => {
       switch (node.type) {
         case 'EmptyStatement':
         case 'ImportDeclaration':
@@ -251,6 +314,7 @@ export class Instrumenter {
           break
       }
       const i = probe(node)
+      if (i >= 0) current = i
       const count = (offset = node.start) => {
         if (i >= 0) open(offset, `${id}(${i});`)
       }
@@ -285,7 +349,7 @@ export class Instrumenter {
             visitFunction(e.right, short(code.slice(e.left.start, e.left.end)).split('.').pop())
           } else {
             // What already logs does not need it twice.
-            if (!/^console\s*\./.test(text)) {
+            if (!/^console\s*\./.test(text) && !hookDeps(e)) {
               label(e.type === 'AssignmentExpression' ? `${short(code.slice(e.left.start, e.left.end))} =` : e.type === 'UpdateExpression' ? `${short(text)} →` : `${short(text)} →`)
               watch(i, e)
             }
@@ -384,8 +448,28 @@ export class Instrumenter {
           return visit(node.value)
         case 'CallExpression': {
           const callee = node.callee.type === 'MemberExpression' ? node.callee.property?.name : node.callee.name
+          if (node.callee.type === 'MemberExpression' && node.callee.object.name === 'console' && current >= 0 && !table.k.includes(current)) table.k.push(current)
           visit(node.callee)
-          for (const a of node.arguments) if (!(isFunction(a) && ELSEWHERE.test(callee ?? ''))) visit(a)
+          const hook = current >= 0 ? hookDeps(node) : undefined
+          const a = hook && (place(node.start) ?? place(node.start, LEAST_UPPER_BOUND)), b = place(node.end - 1)
+          if (hook && a) {
+            const { name, deps } = hook
+            const names = deps.type === 'ArrayExpression' && deps.elements.every((e: Any) => e && e.type !== 'SpreadElement') ? deps.elements.map((e: Any) => short(code.slice(e.start, e.end))) : null
+            const h = table.h.push([current, a.line, b?.file === a.file ? Math.max(a.line, b.line) : a.line, name, names]) - 1
+            open(node.start, `${id}j(${h},`)
+            close(node.end, ')')
+            open(deps.start, `${id}k(${h},(`)
+            close(deps.end, '))')
+          }
+          for (const a of node.arguments) {
+            if (isFunction(a) && hook) {
+              const groups = table.g.length
+              visitFunction(a, a.id?.name ?? hook.name)
+              // Those of useCallback run whenever the user likes.
+              if (hook.name !== 'useCallback' && table.g.length > groups) table.b.push(table.g.length - 1)
+            }
+            else if (!(isFunction(a) && ELSEWHERE.test(callee ?? ''))) visit(a)
+          }
           return
         }
       }
@@ -434,6 +518,8 @@ export class Instrumenter {
       `function ${id}v(i,v){${id}.m.v(i,v,true)}` +
       `function ${id}e(i,v){var m=${id}.m||${id}m();if(m.o[i])m.v(i,v);return v}` +
       `function ${id}r(i,v){${id}(i);return ${id}e(i,v)}` +
+      // Asks for them first: an older runtime may still be there.
+      (table.h.length ? `function ${id}k(h,d){var m=${id}.m||${id}m();return m.k?m.k(h,d):d}function ${id}j(h,v){if(${id}.m.j)${id}.m.j(h);return v}` : '') +
       `function ${id}x(i,f){${id}.m.x(i,f)};`
     const directives = ast.body.filter((s: Any) => s.directive)
     let top = directives.length ? directives[directives.length - 1].end : 0

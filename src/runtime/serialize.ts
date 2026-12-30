@@ -7,9 +7,13 @@ const MAX_NODES = 3000
 
 const toStr = Object.prototype.toString
 
-export function serialize(value: unknown): Value {
+/** One argument only, for list.map(serialize). */
+export const serialize = (value: unknown): Value => copy(value)
+
+/** With at most so many values inside. */
+export function copy(value: unknown, nodes = MAX_NODES): Value {
   const seen: unknown[] = []
-  let budget = MAX_NODES
+  let budget = nodes
 
   function className(o: object): string {
     try {
@@ -112,6 +116,19 @@ export function serialize(value: unknown): Value {
       if (key !== null && key !== undefined) shown.p.unshift(['key', { t: 'string', v: String(key) }])
       return { t: 'object', c: `<${name}>`, ...shown }
     }
+    // The same for Vue. It warns when someone lists the keys of a component.
+    try {
+      const { __v_isVNode: isVNode, type, props: given, children } = o as { __v_isVNode?: boolean; type?: any; props?: object; children?: unknown }
+      if (isVNode === true && depth < MAX_DEPTH) {
+        const name = typeof type === 'string' ? type : type?.name || type?.__name || (typeof type === 'symbol' ? type.description?.replace(/^v-/, '') : '') || 'Component'
+        seen.push(o)
+        const shown = props(given ?? {}, depth)
+        if (typeof children === 'string' || Array.isArray(children)) shown.p.push(['children', visit(children, depth + 1)])
+        seen.pop()
+        return { t: 'object', c: `<${name}>`, ...shown }
+      }
+      if ('$el' in o && '$props' in o && '$options' in o) return { t: 'text', v: `<${(o as any).$options?.name || (o as any).$options?.__name || 'Component'}> instance` }
+    } catch {}
     const c = className(o)
     if (depth >= MAX_DEPTH || budget <= 0) return { t: 'text', v: array ? `Array(${(o as unknown[]).length})` : `${c} {…}` }
     seen.push(o)

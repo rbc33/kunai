@@ -105,7 +105,12 @@ export function inlineArgs(args: Value[], max: number): string {
   return line.length > max ? line.slice(0, max - 1) + '…' : line
 }
 
+/** What a logpoint adds to the value of its line: the time, or why a hook ran. */
+export const isAside = (log: Loggable): boolean => log.method === 'logpoint' && log.args[0]?.t === 'text' && /^[⏱↻]/.test(log.args[0].v)
+
 export function prettyArgs(args: Value[]): string {
+  // Reads as a sentence.
+  if (args[0]?.t === 'text' && args[0].v.startsWith('↻')) return args.map((a) => pretty(a)).join(' ')
   return args.map((a) => pretty(a)).join(args.some((a) => a.t !== 'string' && a.t !== 'prim' && a.t !== 'text') ? '\n' : ' ').replace(ANSI, '')
 }
 

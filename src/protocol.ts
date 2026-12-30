@@ -46,6 +46,7 @@ export interface Batch {
   /** Script URLs loaded by the page, or files loaded by the program, to find code that a bundler wrapped in eval. */
   scripts?: string[]
   coverage?: FileCoverage[]
+  hints?: Hint[]
   /** The source maps (data URLs) of code that ran in eval, by its name in the stacks. */
   evals?: Record<string, string>
 }
@@ -54,6 +55,19 @@ export interface Batch {
 export interface FileCoverage {
   file: string
   lines: [number, number, number][]
+}
+
+/** A value close to a log, which nobody asked for yet. */
+export interface Hint {
+  /** The probe, in this run of the program. */
+  id: string
+  file: string
+  /** 1-based. */
+  line: number
+  /** How many times it ran. 0: it does not count any more. */
+  count: number
+  /** The last ones, oldest first, and which run each one is of. */
+  values: [number, Value[]][]
 }
 
 /** A breakpoint of the editor that logs. 1-based. */
@@ -69,6 +83,8 @@ export interface Control {
   version: number
   /** Add probes to the code that loads from now on. */
   instrument: boolean
+  /** Keep the values that are close to logs. */
+  predict?: boolean
   points: Record<string, Point[]>
 }
 
@@ -84,6 +100,14 @@ export interface ProbeTable {
   g: [number, number, number, number, number][]
   /** Messages and conditions that were compiled in. */
   c?: Record<number, Point>
+  /** Probes of the statements that call console. */
+  k: number[]
+  /** Probes of what a compiler added, and of imports. */
+  x: number[]
+  /** Functions of `g` that a React hook runs. */
+  b: number[]
+  /** React hooks with dependencies: their probe, first and last line, name, and the dependencies as written. */
+  h: [number, number, number, string, string[] | null][]
 }
 
 /** Added by the Node hook when it relays a page's batch. */

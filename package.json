@@ -2,7 +2,7 @@
   "name": "kunai",
   "displayName": "Kunai — inline console.log",
   "description": "Free and open source: console.log values, runtime errors and network requests next to the line that produced them. Node.js, browsers and any dev server, zero config.",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "publisher": "rbc33",
   "license": "MIT",
   "repository": {
@@ -122,6 +122,12 @@
         "icon": "$(shield)"
       },
       {
+        "command": "kunai.togglePredictive",
+        "title": "Toggle Predictive Logging (values around logs)",
+        "category": "Kunai",
+        "icon": "$(lightbulb)"
+      },
+      {
         "command": "kunai.connectAgent",
         "title": "Connect an AI Agent (MCP)",
         "category": "Kunai"
@@ -151,6 +157,11 @@
       {
         "command": "kunai.openLocation",
         "title": "Go to Source",
+        "category": "Kunai"
+      },
+      {
+        "command": "kunai.ignoreRequest",
+        "title": "Ignore Requests to This URL",
         "category": "Kunai"
       }
     ],
@@ -225,6 +236,11 @@
           "group": "navigation@3"
         },
         {
+          "command": "kunai.togglePredictive",
+          "when": "view == kunai.logs",
+          "group": "navigation@3"
+        },
+        {
           "command": "kunai.clear",
           "when": "view == kunai.logs",
           "group": "navigation@4"
@@ -280,6 +296,16 @@
           "command": "kunai.watch",
           "when": "view == kunai.logs && viewItem =~ /^log/",
           "group": "1_watch@1"
+        },
+        {
+          "command": "kunai.ignoreRequest",
+          "when": "view == kunai.logs && viewItem =~ /^log-request/",
+          "group": "9_ignore"
+        },
+        {
+          "command": "kunai.ignoreRequest",
+          "when": "view == kunai.map && viewItem =~ /^log-request/",
+          "group": "9_ignore"
         }
       ],
       "commandPalette": [
@@ -293,6 +319,10 @@
         },
         {
           "command": "kunai.unwatch",
+          "when": "false"
+        },
+        {
+          "command": "kunai.ignoreRequest",
           "when": "false"
         }
       ]
@@ -337,6 +367,16 @@
           "highContrast": "#c9bbff",
           "highContrastLight": "#432f8a"
         }
+      },
+      {
+        "id": "kunai.near",
+        "description": "The mark of lines with values that nobody logged",
+        "defaults": {
+          "dark": "#7d8590",
+          "light": "#6e7781",
+          "highContrast": "#c0c0c0",
+          "highContrastLight": "#404040"
+        }
       }
     ],
     "configuration": {
@@ -358,6 +398,14 @@
           "type": "boolean",
           "default": true,
           "description": "Show fetch and XMLHttpRequest calls. Response bodies stay on your machine."
+        },
+        "kunai.ignoreRequests": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Network requests to leave out: a part of their URL, such as /api/status."
         },
         "kunai.injectTerminals": {
           "type": "boolean",
@@ -385,6 +433,11 @@
           "type": "boolean",
           "default": false,
           "description": "Mark the lines that have run. Programs run somewhat slower while this is on."
+        },
+        "kunai.predictive.enabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "Predictive logging: also keep the arguments, variables, conditions and results around each console call and logpoint. A ⚑ marks their lines, and hovering over it shows them. Programs run somewhat slower while this is on."
         },
         "kunai.timeFormat": {
           "type": "string",

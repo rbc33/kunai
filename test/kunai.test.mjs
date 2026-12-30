@@ -5,7 +5,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
 import { test } from 'node:test'
-import { Evals, expandedLog, Instrumenter, patchRuntime, Probes, inlineLog, mcp, prettyLog, sleep, trend, until, workspace } from './helpers.mjs'
+import { Evals, expandedLog, Instrumenter, patchRuntime, Probes, inlineArgs, inlineLog, mcp, prettyLog, sleep, trend, until, workspace } from './helpers.mjs'
 
 const get = (port, url, headers = {}) =>
   new Promise((resolve, reject) => {
@@ -253,7 +253,7 @@ test('MCP: both generations of the protocol, and its errors', async (t) => {
   assert.deepEqual((await rpc('server/discover', { _meta })).result.supportedVersions, ['2026-07-28'])
   const { result } = await rpc('tools/list', { _meta })
   assert.equal(result.resultType, 'complete')
-  assert.equal(result.tools.length, 5)
+  assert.equal(result.tools.length, 6)
   assert.equal((await rpc('tools/list', { _meta: { ..._meta, 'io.modelcontextprotocol/protocolVersion': '2099-01-01' } })).error.code, -32022)
   assert.equal((await rpc('nope')).error.code, -32601)
   assert.match(await call('get_logs', { folder: '/somewhere/else' }), /^ERROR Kunai is not running for \/somewhere\/else/)
@@ -457,4 +457,164 @@ test("Turbopack's hot updates keep their source maps", async (t) => {
   const session = { id: 's', key: 'http://localhost:9#t', kind: 'browser', name: 'x' }
   await ws.store.add({ id: '1', session, entries: [{ level: 'log', method: 'log', args: [{ t: 'prim', v: '1' }], stack, time: 0 }], evals: evals.of([stack]) })
   assert.deepEqual(ws.lines(), ['app/p.tsx:4 log 1'])
+})
+
+const NEAR = `const RATE = 2
+function price(item) {
+  const base = item.price * RATE
+  const silent = [1, 2].map((n) => n * 2)
+  if (base > 30) {
+    console.log('expensive')
+  }
+  return base
+}
+function quiet(a) {
+  const b = a + 1
+  return b
+}
+for (const p of [10, 20]) price({ price: p })
+quiet(1)
+`
+const near = (ws, name) => Object.fromEntries([...ws.store.nearValues(path.join(ws.root, name))].sort((a, b) => a[0] - b[0]).map(([l, all]) => [l + 1, all.map(({ count, values }) => `${values.map(([run, args]) => `${run}: ${inlineArgs(args, 100)}`).join(' | ')} of ${count}`).join(' & ')]))
+
+test('predictive logging keeps what is around logs, and only that', async (t) => {
+  const ws = await workspace({ 'n.js': NEAR })
+  t.after(() => ws.close())
+  ws.points({}, true, true)
+  await ws.run('node', ['n.js'])
+  assert.deepEqual(ws.lines(), ['n.js:6 log expensive'])
+  assert.deepEqual(near(ws, 'n.js'), {
+    1: '1: RATE = 2 of 1',
+    2: '1: price() {item: {price: 10}} | 2: price() {item: {price: 20}} of 2',
+    3: '1: base = 20 | 2: base = 40 of 2',
+    4: '1: silent = [2, 4] | 2: silent = [2, 4] of 2',
+    5: '1: if base > 30 → false | 2: if base > 30 → true of 2',
+    8: '1: returns 20 | 2: returns 40 of 2',
+    14: '1: price({ price: p }) → 20 | 2: price({ price: p }) → 40 of 2',
+    15: '1: quiet(1) → 2 of 1',
+  })
+  const { call } = agent(t, ws.root, ws.env)
+  assert.match(await call('get_nearby_values', { file: 'n.js' }), /^n\.js\n1: RATE = 2\n2: price\(\) \{item: \{price: 20\}\}\n3: base = 40\n/)
+  assert.equal(await call('get_nearby_values', { file: 'n.js', line: 3 }), 'n.js\n3: (run 1 of 2) base = 20\n    (run 2 of 2) base = 40')
+  assert.match(await call('get_nearby_values', { file: 'other.js' }), /^ERROR No nearby values in other\.js\. There are in: n\.js/)
+  // Lines move with the editor, and a line that changes loses its value.
+  const file = path.join(ws.root, 'n.js')
+  ws.store.edit(file, 0, true, 0, 1)
+  ws.store.edit(file, 3, false, 0, 0)
+  assert.deepEqual(Object.keys(near(ws, 'n.js')), ['2', '3', '5', '6', '9', '15', '16'])
+  // A logpoint has the same effect as a console.log.
+  ws.points({ 'n.js': [11] }, true, true)
+  await ws.run('node', ['n.js'])
+  assert.equal(near(ws, 'n.js')[10], '1: quiet() {a: 1} of 1')
+  assert.equal(near(ws, 'n.js')[11], undefined)
+  ws.points({})
+  await ws.run('node', ['n.js'])
+  assert.deepEqual(near(ws, 'n.js'), {})
+})
+
+test('predictive logging stays cheap in a hot loop and goes with the program', async (t) => {
+  const ws = await workspace({ 'hot.js': "const big = Array.from({ length: 200 }, (_, i) => ({ i }))\nfunction f(n) {\n  const twice = n * 2\n  const copy = big.slice()\n  if (n < 0) console.log(n)\n  return twice\n}\nconst t = Date.now()\nfor (let i = 0; i < 200000; i++) f(i)\nconsole.log(Date.now() - t)\nsetInterval(() => {}, 1000)\n" })
+  t.after(() => ws.close())
+  ws.points({}, true, true)
+  ws.start('node', ['hot.js'])
+  await until(() => ws.lines().length === 1 && near(ws, 'hot.js')[3])
+  assert.ok(Number(/log (\d+)/.exec(ws.lines()[0])[1]) < 1500, ws.lines()[0])
+  assert.match(near(ws, 'hot.js')[3], /\| 200000: twice = 399998 of 200000$/)
+  // A big object may be older, and says so.
+  assert.match(near(ws, 'hot.js')[4], / of 200000$/)
+  ws.points({}, true, false)
+  await until(() => !Object.keys(near(ws, 'hot.js')).length)
+})
+
+// Compares like React: nothing on the first render, then next[i] with previous[i] up to the first change.
+const REACT = `
+const slots = new Map()
+let slot = 0, owner
+const same = (next, prev) => { for (let i = 0; i < prev.length && i < next.length; i++) if (!Object.is(next[i], prev[i])) return false; return true }
+function useMemo(make, deps) { const key = owner + slot++, old = slots.get(key); if (old && same(deps, old.deps)) return old.value; const value = make(); slots.set(key, { value, deps }); return value }
+const useEffect = (run, deps) => { const key = owner + slot++, old = slots.get(key); const again = !old || !same(deps, old.deps); slots.set(key, { deps }); if (again) run() }
+const useCallback = (f, deps) => useMemo(() => f, deps)
+const render = (who, props) => { owner = who; slot = 0; return App(props) }
+`
+
+test('a logpoint on a React hook tells which dependency changed, for each component', async (t) => {
+  const app = "import { useCallback, useEffect, useMemo, render } from './react.mjs'\nexport function App({ id, user }) {\n  const name = useMemo(() => user.name + id, [user, id])\n  useEffect(() => {\n    void name\n  }, [id, user.name])\n  const save = useCallback(() => id, [id])\n  useEffect(() => {}, [save])\n}\n"
+  const run = "import { render } from './react.mjs'\nimport { App } from './app.mjs'\nglobalThis.App = App\nglobalThis.document = {}\nrender('a', { id: 1, user: { name: 'Ana' } })\nrender('b', { id: 7, user: { name: 'Bo' } })\nawait 1\nrender('a', { id: 1, user: { name: 'Ana' } })\nrender('b', { id: 8, user: { name: 'Bo' } })\nawait 1\nrender('a', { id: 1, user: { name: 'Eva' } })\n"
+  const ws = await workspace({ 'react.mjs': REACT + 'export { useCallback, useEffect, useMemo, render }\n', 'app.mjs': app, 'run.mjs': run })
+  t.after(() => ws.close())
+  const hooks = async (...points) => {
+    ws.store.clear()
+    ws.points({ 'app.mjs': points })
+    const { output } = await ws.run('node', ['run.mjs'])
+    assert.equal(output, '')
+    return ws.lines().filter((l) => l.includes('↻')).map((l) => l.replace('app.mjs:', '').replace(' log ↻', ''))
+  }
+  assert.deepEqual(await hooks(3), [
+    "3 useMemo · first render {user: {name: 'Ana'}, id: 1}",
+    "3 useMemo · first render {user: {name: 'Bo'}, id: 7}",
+    "3 useMemo · user is a new object with the same content {name: 'Ana'}",
+    "3 useMemo · user is a new object with the same content {name: 'Bo'} · id 7 → 8",
+    "3 useMemo · user {name: 'Ana'} → {name: 'Eva'}",
+  ])
+  // On the line of the hook, or on the one with the dependencies.
+  for (const line of [4, 6]) {
+    assert.deepEqual(await hooks(line), [
+      `${line} useEffect · first render {id: 1, user.name: 'Ana'}`.replace('user.name', '"user.name"'),
+      `${line} useEffect · first render {id: 7, user.name: 'Bo'}`.replace('user.name', '"user.name"'),
+      `${line} useEffect · id 7 → 8`,
+      `${line} useEffect · user.name 'Ana' → 'Eva'`,
+    ])
+  }
+  assert.equal((await hooks(8)).pop(), '8 useEffect · save is a new function')
+  // StrictMode renders twice: what the second one is compared with is not news.
+  fs.writeFileSync(path.join(ws.root, 'run.mjs'), run + "await 1\nrender('a', { id: 2, user: { name: 'Eva' } })\nrender('a', { id: 2, user: { name: 'Eva' } })\n")
+  assert.equal((await hooks(3)).pop(), "3 useMemo · user is a new object with the same content {name: 'Eva'} · id 1 → 2")
+  // The first line of the component has them all.
+  assert.deepEqual([...new Set((await hooks(2)).map((l) => l[0]))], ['3', '4', '7', '8'])
+  // Close to a logpoint, without one of their own.
+  ws.store.clear()
+  ws.points({ 'app.mjs': [5] }, true, true)
+  await ws.run('node', ['run.mjs'])
+  assert.match(near(ws, 'app.mjs')[3], /returns 'Ana1'|returns Ana1/)
+  assert.match(near(ws, 'app.mjs')[7], /^1: ↻ useCallback · first render \{id: 1\} \| 2: .* \| 3: ↻ useCallback · id 7 → 8 \| 4: ↻ useCallback · id 1 → 2 of 4 & /)
+})
+
+test("Vue's elements and components", async (t) => {
+  const ws = await workspace({ 'v.js': "const instance = new Proxy({}, { has: (o, k) => /^\\$(el|props|options)$/.test(k), get: (o, k) => (k === '$options' ? { __name: 'App' } : undefined), ownKeys() { process.stdout.write('LISTED'); return [] } })\nconsole.log({ __v_isVNode: true, type: 'p', props: { id: 'a' }, children: 'hi', ctx: { proxy: instance } })\nsetTimeout(() => console.log('%s', ''), 1)\n" })
+  t.after(() => ws.close())
+  await ws.run('node', ['v.js'])
+  assert.equal(ws.lines()[0], "v.js:2 log <p> {id: 'a', children: 'hi'}")
+})
+
+test('a request that repeats is one, and is shown where it was asked for', async (t) => {
+  const server = http.createServer((req, res) => {
+    res.setHeader('content-type', 'application/json')
+    res.end(JSON.stringify(req.url.startsWith('/config') ? { a: 1 } : req.url.startsWith('/clock') ? { at: Math.random() } : { used: 0 }))
+  }).listen(0)
+  await new Promise((r) => server.once('listening', r))
+  t.after(() => server.close())
+  const base = `http://127.0.0.1:${server.address().port}`
+  const ws = await workspace({
+    'api.mjs': `const req = async (url) => {\n  const res = await fetch('${base}' + url)\n  return res.json()\n}\nexport const status = () => req('/status?t=' + Math.random())\nexport const clock = () => req('/clock')\nexport const config = () => req('/config')\n`,
+    'main.mjs': "import { clock, config, status } from './api.mjs'\nawait config()\nfor (let i = 0; i < 40; i++) {\n  await status()\n  await clock()\n}\nconsole.log('done')\n",
+  })
+  t.after(() => ws.close())
+  let loud = 0, quiet = 0
+  ws.store.onChange((q) => (q ? quiet++ : loud++))
+  await ws.run('node', ['main.mjs'])
+  const of = (name) => ws.store.logs.filter((l) => l.request?.endsWith(name))
+  assert.equal(of('/config').length, 1)
+  // The same answer is counted, a different one is kept, up to a limit.
+  assert.equal(of('/status').reduce((n, l) => n + (l.times ?? 1), 0), 40)
+  assert.ok(of('/status').length <= 5)
+  assert.equal(of('/clock').length, 20)
+  assert.ok(ws.store.polling(of('/status')[0]) && !ws.store.polling(of('/config')[0]))
+  assert.deepEqual(of('/config')[0].callers.map((c) => `${path.basename(c.file)}:${c.line + 1}`), ['api.mjs:7', 'main.mjs:2'])
+  assert.ok(ws.lines().some((l) => l === 'main.mjs:7 log done'))
+  ws.store.ignore = ['/clock']
+  ws.store.dropIgnored()
+  assert.equal(of('/clock').length, 0)
+  await ws.run('node', ['main.mjs'])
+  assert.equal(of('/clock').length, 0)
+  assert.ok(quiet > 0, `${loud} ${quiet}`)
 })

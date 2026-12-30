@@ -36,7 +36,7 @@ function parseBatch(body: string): Batch | undefined {
     const batch = JSON.parse(body) as Batch
     const { session } = batch
     const ok = typeof batch.id === 'string' && Array.isArray(batch.entries) && session && typeof session.id === 'string' && typeof session.key === 'string'
-    return ok && (batch.coverage === undefined || Array.isArray(batch.coverage)) && batch.entries.every((e) => Array.isArray(e.args) && typeof e.stack === 'string') ? batch : undefined
+    return ok && [batch.coverage, batch.hints].every((list) => list === undefined || Array.isArray(list)) && batch.entries.every((e) => Array.isArray(e.args) && typeof e.stack === 'string') ? batch : undefined
   } catch {
     return undefined
   }
